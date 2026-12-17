@@ -269,46 +269,84 @@ def _buat_dan_tampilkan(p):
     print(f"  Total baris      : {info['mesin']}  |  Durasi >= 60: {info['durasi>=60']}")
     _tombol_download(nama, data)
 
+BULAN_ID = ["", "Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli",
+            "Agustus", "September", "Oktober", "November", "Desember"]
+FOLDER_DRIVE = "/content/drive/MyDrive/Rekap Sanggahan"
+
+def nama_file_bulan(tgl):
+    return f"REKAP DT {BULAN_ID[tgl.month]} {tgl.year}.xlsx"
+
 def jalankan():
-    """Upload file (DT Harian, dan kalau ada: file REKAP DT sebelumnya), lalu tampilkan tombol Download."""
-    from google.colab import files
+    """Mode Google Drive: rekap per bulan disimpan di My Drive/Rekap Sanggahan.
+    Cukup upload DT Harian; rekap bulan itu di Drive otomatis bertambah."""
+    import os, shutil
+    from google.colab import files, drive
     from IPython.display import HTML, display
     import ipywidgets as w
-    print("Pilih file Laporan DT Harian (boleh beberapa hari).")
-    print("Kalau mau MENYAMBUNG rekap sebelumnya, pilih juga file REKAP DT hasil download sebelumnya.\n")
+
+    drive.mount("/content/drive")
+    os.makedirs(FOLDER_DRIVE, exist_ok=True)
+    print(f"Folder rekap di Drive: My Drive/Rekap Sanggahan\n")
+    print("Pilih file Laporan DT Harian (boleh beberapa hari sekaligus).\n")
     up = files.upload()
-    rekap, dts = None, []
+
+    per_bulan = {}   # (tahun, bulan) -> list bytes
     for nama_file, isi in up.items():
         try:
             j = _jenis_file(isi)
         except Exception as e:
             print(f"Lewati {nama_file}: bukan file Excel yang bisa dibaca ({e})"); continue
-        if j == "rekap":
-            if rekap is not None:
-                print(f"Lewati {nama_file}: hanya 1 file REKAP DT yang dipakai"); continue
-            rekap = isi; print(f"Rekap sebelumnya : {nama_file}")
-        elif j == "dt":
-            dts.append(isi); print(f"DT Harian        : {nama_file}")
-        else:
-            print(f"Lewati {nama_file}: tidak ada sheet 'REKAP DT' maupun sheet 'atm'/'ats'")
-    if not dts and rekap is None:
-        print("Tidak ada file yang bisa diproses."); return
-    print("\nMembaca file...")
-    try:
-        p = siapkan(rekap, dts)
-    except Exception as e:
-        print(f"GAGAL: {e}"); return
+        if j != "dt":
+            print(f"Lewati {nama_file}: bukan file Laporan DT Harian (tidak ada sheet atm/ats)"); continue
+        try:
+            tgl = _tanggal(openpyxl.load_workbook(io.BytesIO(isi), read_only=True))
+        except Exception as e:
+            print(f"Lewati {nama_file}: {e}"); continue
+        per_bulan.setdefault((tgl.year, tgl.month), []).append(isi)
+        print(f"DT Harian tgl {tgl:%d-%m-%Y} : {nama_file}")
+    if not per_bulan:
+        print("Tidak ada file DT Harian yang bisa diproses."); return
 
-    pesan = []
-    if p["dobel_rekap"]:
-        pesan.append(f"Tanggal <b>{', '.join(map(str, p['dobel_rekap']))}</b> sudah ada di rekap sebelumnya. "
-                     f"Data lama tanggal tersebut akan <b>diganti</b> dengan data baru.")
-    if p["dobel_upload"]:
-        pesan.append(f"Ada lebih dari 1 file DT Harian untuk tanggal <b>{', '.join(map(str, p['dobel_upload']))}</b>. "
-                     f"Yang dipakai hanya file yang terakhir dipilih.")
+    print("\nMembaca rekap di Drive...")
+    tugas, pesan = [], []
+    for (th, bl), dts in sorted(per_bulan.items()):
+        path = os.path.join(FOLDER_DRIVE, nama_file_bulan(datetime.date(th, bl, 1)))
+        lama = open(path, "rb").read() if os.path.exists(path) else None
+        print(f"  {os.path.basename(path)} : " + ("ada, akan disambung" if lama else "belum ada, dibuat baru"))
+        try:
+            p = siapkan(lama, dts)
+        except Exception as e:
+            print(f"GAGAL membaca: {e}"); return
+        tugas.append((path, p))
+        nb = f"{BULAN_ID[bl]} {th}"
+        if p["dobel_rekap"]:
+            pesan.append(f"Tanggal <b>{', '.join(map(str, p['dobel_rekap']))} {nb}</b> sudah ada di rekap. "
+                         f"Data lama tanggal tersebut akan <b>diganti</b> dengan data baru.")
+        if p["dobel_upload"]:
+            pesan.append(f"Ada lebih dari 1 file DT Harian untuk tanggal <b>{', '.join(map(str, p['dobel_upload']))} {nb}</b>. "
+                         f"Yang dipakai hanya file yang terakhir dipilih.")
+
+    def kerjakan():
+        for path, p in tugas:
+            print(f"\nMemproses {os.path.basename(path)}... (rekap 1 bulan bisa beberapa menit)")
+            try:
+                _, data, info = proses(p)
+            except Exception as e:
+                print(f"GAGAL: {e}"); continue
+            if os.path.exists(path):   # cadangan versi sebelumnya
+                shutil.copyfile(path, path.replace(".xlsx", " (cadangan sebelumnya).xlsx"))
+            with open(path, "wb") as f:
+                f.write(data)
+            print(f"Tersimpan di Drive: My Drive/Rekap Sanggahan/{os.path.basename(path)}")
+            print(f"  Tanggal di rekap : {', '.join(map(str, info['hari']))}")
+            print(f"  Tanggal baru     : {', '.join(map(str, info['baru']))}")
+            if info["diganti"]:
+                print(f"  Diganti data baru: {', '.join(map(str, info['diganti']))}")
+            print(f"  Total baris      : {info['mesin']}  |  Durasi >= 60: {info['durasi>=60']}")
+            _tombol_download(os.path.basename(path), data)
+
     if not pesan:
-        _buat_dan_tampilkan(p); return
-
+        kerjakan(); return
     display(HTML('<div style="background:#fff3cd;border:1px solid #e0a800;border-radius:6px;padding:10px 14px;'
                  'margin:8px 0;color:#664d03;font-size:14px">&#9888; <b>PERINGATAN</b><br>'
                  + "<br>".join(pesan) + "<br><br>Yakin mau lanjut?</div>"))
@@ -318,10 +356,10 @@ def jalankan():
     def _lanjut(_):
         lanjut.disabled = batal.disabled = True
         with out:
-            _buat_dan_tampilkan(p)
+            kerjakan()
     def _batal(_):
         lanjut.disabled = batal.disabled = True
         with out:
-            print("Dibatalkan. Tidak ada file yang dibuat. Jalankan ulang (Run all) untuk upload lagi.")
+            print("Dibatalkan. Rekap di Drive tidak diubah. Jalankan ulang (Run all) untuk upload lagi.")
     lanjut.on_click(_lanjut); batal.on_click(_batal)
     display(w.HBox([lanjut, batal]), out)
