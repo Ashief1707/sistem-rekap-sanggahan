@@ -3,6 +3,7 @@ import io, re, datetime
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter as COL
+from openpyxl.cell import WriteOnlyCell
 
 # Urutan blok (FRX, DUR, %) di REKAP DT, mulai kolom R.
 # Tiap entri: (judul di REKAP DT, nama blok di sheet atm, nama blok di sheet ats)
@@ -116,79 +117,211 @@ G1 = [_gaya(s) for s in FORMAT["S1"]]
 G2 = [_gaya(s) for s in FORMAT["S2"]]
 G3 = [_gaya(s) for s in FORMAT["S3"]]
 
-def _header(ws):
-    for c in range(1, 70):
-        _pasang(ws.cell(1, c, FORMAT["H1"].get(c)), G1[c - 1])
-        _pasang(ws.cell(2, c, FORMAT["H2"].get(c)), G2[c - 1])
-    for m in FORMAT["M"]:
-        ws.merge_cells(m)
+FORMULA_KOL = (3, 4, 16, 67, 68)   # kolom berisi rumus, selalu dibuat ulang
+
+def _baris_dt(tgl, data):
+    """Ubah data 1 hari DT Harian menjadi baris REKAP DT (list 69 nilai)."""
+    hasil = []
+    for d in data:
+        kol = 1 if d["JENIS"] == "ATM" else 2
+        v = [None] * 69
+        v[0], v[1], v[4], v[5] = d["JENIS"], str(tgl.day), tgl.day, d["WSID"]
+        for col, k in zip(range(7, 16), ["VDR","LOK","LOKASI","KWW","DESCKCU","DESCKCP","M","HARI","JAM"]):
+            v[col - 1] = d.get(k)
+        v[16] = d.get("OPR")
+        c = 18
+        for b in BLOK:
+            for k, x in enumerate(d[b[kol]]):
+                v[c - 1 + k] = x
+            c += 3
+        v[59], v[60] = "-", "-"
+        v[62], v[63], v[64] = d["KOM"][1], d["HW"][1], d["LL"][1]
+        hasil.append(v)
+    return hasil
+
+def _baris_rekap(file_bytes):
+    """Ambil baris dari file REKAP DT sebelumnya (hasil sistem ini / file bulanan)."""
+    wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True)
+    ws = wb["REKAP DT"]
+    hasil = []
+    for r in ws.iter_rows(min_row=3, max_col=69, values_only=True):
+        r = list(r) + [None] * (69 - len(r))
+        if r[5] is None or r[4] is None:
+            continue
+        hasil.append(r)
+    wb.close()
+    return hasil
+
+def _cell(ws, v, g):
+    c = WriteOnlyCell(ws, value=v)
+    for k, x in g.items():
+        setattr(c, k, x)
+    return c
+
+def _tulis(ws, baris):
     for c, w in FORMAT["W"].items():
         ws.column_dimensions[COL(c)].width = w
     for c in FORMAT["HID"]:
         ws.column_dimensions[COL(c)].hidden = True
     ws.freeze_panes = "G3"
     ws.sheet_view.zoomScale = 70
-
-def _tulis(ws, data, tgl):
-    _header(ws)
+    for m in FORMAT["M"]:
+        ws.merged_cells.add(m)
+    ws.append([_cell(ws, FORMAT["H1"].get(c), G1[c - 1]) for c in range(1, 70)])
+    ws.append([_cell(ws, FORMAT["H2"].get(c), G2[c - 1]) for c in range(1, 70)])
     r = 3
-    for d in data:
-        kol = 1 if d["JENIS"] == "ATM" else 2
-        hari = tgl.day
-        nilai = {1: d["JENIS"], 2: str(hari), 3: f'=CONCATENATE(F{r}," ",B{r})',
-                 4: f'=IF(E{r}<=7,"W1",IF(E{r}<=14,"W2",IF(E{r}<=21,"W3","W4")))',
-                 5: hari, 6: d["WSID"], 16: f'=CONCATENATE(N{r}," ",O{r})', 17: d.get("OPR"),
-                 60: "-", 61: "-", 63: d["KOM"][1], 64: d["HW"][1], 65: d["LL"][1],
-                 67: f"=BK{r}+BL{r}+BM{r}", 68: f"=BO{r}"}
-        for col, k in zip(range(7, 16), ["VDR","LOK","LOKASI","KWW","DESCKCU","DESCKCP","M","HARI","JAM"]):
-            nilai[col] = d.get(k)
-        c = 18
-        for b in BLOK:
-            for k, v in enumerate(d[b[kol]]):
-                nilai[c + k] = v
-            c += 3
-        for col in range(1, 70):
-            _pasang(ws.cell(r, col, nilai.get(col)), G3[col - 1])
+    for v in baris:
+        v = list(v)
+        v[2] = f'=CONCATENATE(F{r}," ",B{r})'
+        v[3] = f'=IF(E{r}<=7,"W1",IF(E{r}<=14,"W2",IF(E{r}<=21,"W3","W4")))'
+        v[15] = f'=CONCATENATE(N{r}," ",O{r})'
+        v[66] = f"=BK{r}+BL{r}+BM{r}"
+        v[67] = f"=BO{r}"
+        ws.append([_cell(ws, v[c], G3[c]) for c in range(69)])
         r += 1
     ws.auto_filter.ref = f"A2:BQ{max(r - 1, 2)}"
 
-def buat_rekap(file_bytes):
-    tgl, data = baca_dt_harian(file_bytes)
-    wb = openpyxl.Workbook()
-    ws = wb.active; ws.title = "REKAP DT"
-    _tulis(ws, data, tgl)
-    besar = [d for d in data if (d["Total"][1] or 0) >= BATAS_MENIT]
-    _tulis(wb.create_sheet(f"DURASI >={BATAS_MENIT}"), besar, tgl)
-    out = io.BytesIO(); wb.save(out)
-    nama = f"REKAP DT Harian {tgl:%d-%m-%Y}.xlsx"
-    ringkas = {"tanggal": tgl, "mesin": len(data),
-               "ATM": sum(d["JENIS"] == "ATM" for d in data), "ATS": sum(d["JENIS"] == "ATS" for d in data),
-               "durasi>=60": len(besar)}
-    return nama, out.getvalue(), ringkas
+def _hari(v):
+    try:
+        return int(v[4])
+    except Exception:
+        return 0
 
+def siapkan(rekap_lama=None, dt_harian=()):
+    """Baca semua file & cari tanggal dobel. Belum membuat rekap."""
+    baru, bulan, dobel_upload = {}, None, []
+    for fb in dt_harian:
+        tgl, data = baca_dt_harian(fb)
+        if tgl.day in baru:
+            dobel_upload.append(tgl.day)
+        baru[tgl.day] = _baris_dt(tgl, data)          # file terakhir yang dipakai
+        bulan = tgl if bulan is None or tgl > bulan else bulan
+    lama = _baris_rekap(rekap_lama) if rekap_lama else []
+    hari_lama = {_hari(v) for v in lama}
+    return {"baru": baru, "bulan": bulan, "lama": lama,
+            "dobel_rekap": sorted(set(baru) & hari_lama),
+            "dobel_upload": sorted(set(dobel_upload))}
+
+def proses(p):
+    """Gabungkan (tanggal dobel di rekap lama DIGANTI data baru) lalu buat file Excel."""
+    baru, bulan = p["baru"], p["bulan"]
+    lama = [v for v in p["lama"] if _hari(v) not in baru]
+    semua = lama + [v for h in sorted(baru) for v in baru[h]]
+    semua.sort(key=lambda v: (_hari(v), 0 if v[0] == "ATM" else 1))
+    wb = openpyxl.Workbook(write_only=True)
+    _tulis(wb.create_sheet("REKAP DT"), semua)
+    besar = [v for v in semua if (v[30] or 0) >= BATAS_MENIT]
+    _tulis(wb.create_sheet(f"DURASI >={BATAS_MENIT}"), besar)
+    out = io.BytesIO(); wb.save(out)
+    hari = sorted({_hari(v) for v in semua})
+    if bulan:
+        a, b = bulan.replace(day=hari[0]), bulan.replace(day=hari[-1])
+        nama = (f"REKAP DT Harian {a:%d-%m-%Y}.xlsx" if a == b
+                else f"REKAP DT Harian {a:%d-%m-%Y} sd {b:%d-%m-%Y}.xlsx")
+    else:
+        nama = "REKAP DT Harian.xlsx"
+    info = {"hari": hari, "baru": sorted(baru), "mesin": len(semua), "durasi>=60": len(besar),
+            "diganti": p["dobel_rekap"]}
+    return nama, out.getvalue(), info
+
+def gabung(rekap_lama=None, dt_harian=()):
+    """Tanpa konfirmasi: tanggal dobel langsung diganti data baru."""
+    return proses(siapkan(rekap_lama, dt_harian))
+
+def buat_rekap(file_bytes):
+    """Versi lama (1 file DT Harian saja)."""
+    return gabung(None, [file_bytes])
+
+def _jenis_file(fb):
+    wb = openpyxl.load_workbook(io.BytesIO(fb), read_only=True)
+    nama = [s.strip().lower() for s in wb.sheetnames]
+    wb.close()
+    if "rekap dt" in nama:
+        return "rekap"
+    if "atm" in nama and "ats" in nama:
+        return "dt"
+    return None
 
 # ---------- dipanggil dari notebook Colab ----------
-def jalankan():
-    """Tampilkan tombol upload, proses file, lalu tampilkan tombol Download."""
-    from google.colab import files
+def _tombol_download(nama, data):
     from IPython.display import HTML, display
     import base64
-    hasil_upload = files.upload()
-    for nama_file, isi in hasil_upload.items():
+    b64 = base64.b64encode(data).decode()
+    display(HTML(
+        f'<a download="{nama}" '
+        f'href="data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,{b64}" '
+        f'style="display:inline-block;margin:6px 0 16px;padding:10px 18px;background:#1a8f3c;color:#fff;'
+        f'border-radius:6px;text-decoration:none;font-weight:bold;">&#11015; Download {nama}</a>'))
+
+def _buat_dan_tampilkan(p):
+    print("Memproses... (kalau rekap sudah 1 bulan, bisa makan waktu beberapa menit)")
+    try:
+        nama, data, info = proses(p)
+    except Exception as e:
+        print(f"GAGAL: {e}"); return
+    with open(nama, "wb") as f:
+        f.write(data)
+    print(f"\nSelesai: {nama}")
+    print(f"  Tanggal di rekap : {', '.join(map(str, info['hari']))}")
+    print(f"  Tanggal baru     : {', '.join(map(str, info['baru'])) or '-'}")
+    if info["diganti"]:
+        print(f"  Diganti data baru: {', '.join(map(str, info['diganti']))}")
+    print(f"  Total baris      : {info['mesin']}  |  Durasi >= 60: {info['durasi>=60']}")
+    _tombol_download(nama, data)
+
+def jalankan():
+    """Upload file (DT Harian, dan kalau ada: file REKAP DT sebelumnya), lalu tampilkan tombol Download."""
+    from google.colab import files
+    from IPython.display import HTML, display
+    import ipywidgets as w
+    print("Pilih file Laporan DT Harian (boleh beberapa hari).")
+    print("Kalau mau MENYAMBUNG rekap sebelumnya, pilih juga file REKAP DT hasil download sebelumnya.\n")
+    up = files.upload()
+    rekap, dts = None, []
+    for nama_file, isi in up.items():
         try:
-            nama, data, info = buat_rekap(isi)
+            j = _jenis_file(isi)
         except Exception as e:
-            print(f"GAGAL memproses {nama_file}: {e}")
-            continue
-        with open(nama, "wb") as f:   # juga disimpan di panel Files Colab
-            f.write(data)
-        print(f"{nama_file}")
-        print(f"  Tanggal       : {info['tanggal']:%d-%m-%Y}")
-        print(f"  Jumlah mesin  : {info['mesin']} (ATM {info['ATM']}, ATS {info['ATS']})")
-        print(f"  Durasi >= 60  : {info['durasi>=60']} mesin")
-        b64 = base64.b64encode(data).decode()
-        display(HTML(
-            f'<a download="{nama}" '
-            f'href="data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,{b64}" '
-            f'style="display:inline-block;margin:6px 0 16px;padding:10px 18px;background:#1a8f3c;color:#fff;'
-            f'border-radius:6px;text-decoration:none;font-weight:bold;">&#11015; Download {nama}</a>'))
+            print(f"Lewati {nama_file}: bukan file Excel yang bisa dibaca ({e})"); continue
+        if j == "rekap":
+            if rekap is not None:
+                print(f"Lewati {nama_file}: hanya 1 file REKAP DT yang dipakai"); continue
+            rekap = isi; print(f"Rekap sebelumnya : {nama_file}")
+        elif j == "dt":
+            dts.append(isi); print(f"DT Harian        : {nama_file}")
+        else:
+            print(f"Lewati {nama_file}: tidak ada sheet 'REKAP DT' maupun sheet 'atm'/'ats'")
+    if not dts and rekap is None:
+        print("Tidak ada file yang bisa diproses."); return
+    print("\nMembaca file...")
+    try:
+        p = siapkan(rekap, dts)
+    except Exception as e:
+        print(f"GAGAL: {e}"); return
+
+    pesan = []
+    if p["dobel_rekap"]:
+        pesan.append(f"Tanggal <b>{', '.join(map(str, p['dobel_rekap']))}</b> sudah ada di rekap sebelumnya. "
+                     f"Data lama tanggal tersebut akan <b>diganti</b> dengan data baru.")
+    if p["dobel_upload"]:
+        pesan.append(f"Ada lebih dari 1 file DT Harian untuk tanggal <b>{', '.join(map(str, p['dobel_upload']))}</b>. "
+                     f"Yang dipakai hanya file yang terakhir dipilih.")
+    if not pesan:
+        _buat_dan_tampilkan(p); return
+
+    display(HTML('<div style="background:#fff3cd;border:1px solid #e0a800;border-radius:6px;padding:10px 14px;'
+                 'margin:8px 0;color:#664d03;font-size:14px">&#9888; <b>PERINGATAN</b><br>'
+                 + "<br>".join(pesan) + "<br><br>Yakin mau lanjut?</div>"))
+    lanjut = w.Button(description="Lanjut", button_style="success", icon="check")
+    batal = w.Button(description="Batal", button_style="danger", icon="times")
+    out = w.Output()
+    def _lanjut(_):
+        lanjut.disabled = batal.disabled = True
+        with out:
+            _buat_dan_tampilkan(p)
+    def _batal(_):
+        lanjut.disabled = batal.disabled = True
+        with out:
+            print("Dibatalkan. Tidak ada file yang dibuat. Jalankan ulang (Run all) untuk upload lagi.")
+    lanjut.on_click(_lanjut); batal.on_click(_batal)
+    display(w.HBox([lanjut, batal]), out)
