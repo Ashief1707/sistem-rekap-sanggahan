@@ -8,7 +8,9 @@ Kode untuk membuat **REKAP DT harian (berjalan per bulan)** dari file *Laporan D
 ## Cara pakai di Colab
 1. Buka notebook di Colab, klik **Runtime → Run all**.
 2. Izinkan akses **Google Drive** (pilih akun yang login di Colab).
-3. Klik **Choose Files**, pilih file Laporan DT Harian (boleh beberapa hari) file **OASE**, dan file **RepOverTicket**. Semua file boleh .xlsx, .xls (termasuk .xls hasil export HTML/XML), atau .csv.
+3. **Cara A (disarankan untuk banyak file / 1 bulan):** taruh semua file di folder
+   **My Drive/Rekap Sanggahan/INPUT**, lalu Run all. Setelah diproses, file dipindah ke INPUT/SUDAH DIPROSES.
+   **Cara B (file sedikit):** kalau folder INPUT kosong, klik **Choose Files**, pilih file Laporan DT Harian (boleh beberapa hari) file **OASE**, dan file **RepOverTicket**. Semua file boleh .xlsx, .xls (termasuk .xls hasil export HTML/XML), atau .csv.
 4. Rekap bulan itu disimpan/ditambah otomatis di **My Drive/Rekap Sanggahan/REKAP DT <Bulan> <Tahun>.xlsx**
    (versi sebelumnya disimpan sebagai "(cadangan sebelumnya)").
 5. Kalau tanggal sudah ada di rekap, muncul **peringatan** dengan tombol **Lanjut** (data lama tanggal itu

@@ -315,8 +315,8 @@ def baca_tiket(file_bytes):
             tgl = t.date().replace(day=hari)
         except ValueError:
             tgl = t.date()
-        p = str(r[ip]).strip()
-        if not p:
+        p = str(r[ip]).strip() if r[ip] is not None else ""
+        if not _ada_isi(p):
             continue
         data.setdefault((wsid, tgl), []).append((t, p))
     out = {}
@@ -432,17 +432,160 @@ def siapkan(rekap_lama=None, dt_harian=(), oase=None, th_bl=None, tiket=None):
             "dobel_rekap": sorted(set(baru) & hari_lama),
             "dobel_upload": sorted(set(dobel_upload))}
 
+# ---------- Penulis Excel cepat & hemat memori (xlsxwriter, constant_memory) ----------
+def _xlsxwriter():
+    try:
+        import xlsxwriter
+    except ImportError:
+        import subprocess, sys
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "xlsxwriter"], check=True)
+        import xlsxwriter
+    return xlsxwriter
+
+class _Penulis:
+    def __init__(self):
+        xlsxwriter = _xlsxwriter()
+        self.buf = io.BytesIO()
+        self.wb = xlsxwriter.Workbook(self.buf, {"constant_memory": True, "in_memory": False,
+                                                 "strings_to_numbers": False, "strings_to_formulas": False})
+        self._cache = {}
+
+    def fmt(self, s):
+        key = json.dumps(s, sort_keys=True)
+        if key not in self._cache:
+            nama, size, bold, warna = s["f"]
+            d = {"font_name": nama or "Calibri", "font_size": size or 11, "bold": bool(bold)}
+            if warna:
+                d["font_color"] = "#" + warna
+            if s.get("bg"):
+                d["bg_color"] = "#" + s["bg"]; d["pattern"] = 1
+            h, v, wrap = s["al"]
+            if h: d["align"] = {"centerContinuous": "center_across"}.get(h, h)
+            if v: d["valign"] = {"center": "vcenter"}.get(v, v)
+            if wrap: d["text_wrap"] = True
+            if s.get("bd"):
+                for sisi, st in zip(("left", "right", "top", "bottom"), s["bd"]):
+                    if st: d[sisi] = 1
+            if s.get("nf") and s["nf"] != "General":
+                d["num_format"] = s["nf"]
+            self._cache[key] = self.wb.add_format(d)
+        return self._cache[key]
+
+    def tulis(self, ws, r, c, v, f):
+        if v is None:
+            ws.write_blank(r, c, None, f)
+        elif isinstance(v, str) and v.startswith("="):
+            ws.write_formula(r, c, v, f)
+        elif isinstance(v, str) and v == "#N/A":
+            ws.write_formula(r, c, "=NA()", f, "#N/A")
+        elif isinstance(v, bool):
+            ws.write_boolean(r, c, v, f)
+        elif isinstance(v, (int, float)):
+            ws.write_number(r, c, v, f)
+        elif isinstance(v, (datetime.datetime, datetime.date)):
+            ws.write_datetime(r, c, v, f)
+        else:
+            ws.write_string(r, c, str(v), f)
+
+    def simpan(self):
+        self.wb.close()
+        return self.buf.getvalue()
+
+def _rentang(a1):
+    from openpyxl.utils.cell import range_boundaries
+    c1, r1, c2, r2 = range_boundaries(a1)
+    return r1 - 1, c1 - 1, r2 - 1, c2 - 1
+
+def _tulis_rekap_xw(P, baris):
+    ws = P.wb.add_worksheet("REKAP DT")
+    f1 = [P.fmt(s) for s in FORMAT["S1"][:NKOL]]
+    f2 = [P.fmt(s) for s in FORMAT["S2"][:NKOL]]
+    f3 = [P.fmt(s) for s in FORMAT["S3"][:NKOL]]
+    for c in range(1, NKOL + 1):
+        w = FORMAT["W"].get(c, 8.43)
+        ws.set_column(c - 1, c - 1, w, None, {"hidden": c in FORMAT["HID"]})
+    ws.freeze_panes(2, 6)
+    ws.set_zoom(70)
+    merges = [_rentang(m) for m in FORMAT["M"] if not m.startswith(("BH", "BI"))]
+    # constant_memory: baris harus ditulis berurutan, jadi merge dicatat manual
+    # lalu sel-selnya ditulis baris per baris.
+    induk = {}
+    for r1, c1, r2, c2 in merges:
+        ws.merge.append([r1, c1, r2, c2])
+        for rr in range(r1, r2 + 1):
+            for cc in range(c1, c2 + 1):
+                induk[(rr, cc)] = (r1, c1)
+    for rr, H, F in ((0, FORMAT["H1"], f1), (1, FORMAT["H2"], f2)):
+        for c in range(NKOL):
+            if (rr, c) in induk:
+                r1, c1 = induk[(rr, c)]
+                if (rr, c) == (r1, c1):
+                    P.tulis(ws, rr, c, FORMAT["H1"].get(c1 + 1), f1[c1])
+                else:
+                    ws.write_blank(rr, c, None, f1[c1])
+            else:
+                P.tulis(ws, rr, c, H.get(c + 1), F[c])
+    r = 2
+    for v in baris:
+        v = list(v)[:NKOL] + [None] * max(0, NKOL - len(v))
+        n = r + 1
+        v[2] = f'=CONCATENATE(F{n}," ",B{n})'
+        v[3] = f'=IF(E{n}<=7,"W1",IF(E{n}<=14,"W2",IF(E{n}<=21,"W3","W4")))'
+        v[15] = f'=CONCATENATE(N{n}," ",O{n})'
+        for c in range(NKOL):
+            P.tulis(ws, r, c, v[c], f3[c])
+        r += 1
+    ws.autofilter(1, 0, max(r - 1, 1), NKOL - 1)
+
+def _tulis_sanggahan_xw(P, baris_rekap, kmap):
+    ws = P.wb.add_worksheet("SANGGAHAN")
+    f1 = [P.fmt(s) for s in SFORMAT["S1"]]
+    f3 = [P.fmt(s) for s in SFORMAT["S3"]]
+    for c in range(1, SNKOL + 1):
+        ws.set_column(c - 1, c - 1, SFORMAT["W"].get(c, 8.43), None, {"hidden": c in SFORMAT["HID"]})
+    ws.freeze_panes(1, 2)
+    ws.set_row(0, 22)
+    for c in range(SNKOL):
+        P.tulis(ws, 0, c, SFORMAT["H"][c], f1[c])
+    r, n_k, jml = 1, 0, {"dct": 0, "oase": 0}
+    for v in baris_rekap:
+        if (v[30] or 0) < BATAS_MENIT:
+            continue
+        wsid, hari = str(v[5]), _hari(v)
+        k = kmap.get((wsid, hari), {})
+        n = r + 1
+        x = [None] * SNKOL
+        x[0] = f'=CONCATENATE(B{n}," ",I{n})'
+        x[1] = wsid
+        x[2] = f"{wsid} {hari}"
+        x[3] = f'=CONCATENATE(B{n}," ",I{n}," ",R{n})'
+        x[4] = v[8]
+        x[5] = v[11]
+        x[7] = f"{v[13] or ''} {v[14] or ''}".strip()
+        x[8] = hari
+        x[9] = k["k1"] if "k1" in k else NA
+        x[10] = hari
+        x[11] = k["k2"] if "k1" in k else NA
+        x[12] = f"=L{n}-J{n}"
+        x[15] = k.get("dct", "-")
+        x[16] = k.get("oase", "-")
+        n_k += "k1" in k; jml["dct"] += "dct" in k; jml["oase"] += "oase" in k
+        for c in range(SNKOL):
+            P.tulis(ws, r, c, x[c], f3[c])
+        r += 1
+    ws.autofilter(0, 0, max(r - 1, 0), SNKOL - 1)
+    return r - 1, n_k, jml
+
 def proses(p):
     """Gabungkan (tanggal dobel di rekap lama DIGANTI data baru) lalu buat file Excel."""
     baru, bulan = p["baru"], p["bulan"]
     lama = [v for v in p["lama"] if _hari(v) not in baru]
     semua = lama + [v for h in sorted(baru) for v in baru[h]]
     semua.sort(key=lambda v: (_hari(v), 0 if v[0] == "ATM" else 1))
-    wb = openpyxl.Workbook(write_only=True)
-    _tulis(wb.create_sheet("REKAP DT"), semua)
-    ws_s = wb.create_sheet("SANGGAHAN")
-    n_sang, n_k = _tulis_sanggahan(ws_s, semua, p["kmap"])
-    out = io.BytesIO(); wb.save(out)
+    P = _Penulis()
+    _tulis_rekap_xw(P, semua)
+    n_sang, n_k, jml = _tulis_sanggahan_xw(P, semua, p["kmap"])
+    data_xlsx = P.simpan()
     hari = sorted({_hari(v) for v in semua})
     if bulan:
         a, b = bulan.replace(day=hari[0]), bulan.replace(day=hari[-1])
@@ -450,9 +593,9 @@ def proses(p):
                 else f"REKAP DT Harian {a:%d-%m-%Y} sd {b:%d-%m-%Y}.xlsx")
     else:
         nama = "REKAP DT Harian.xlsx"
-    info = {"hari": hari, "baru": sorted(baru), "mesin": len(semua), "durasi>=60": n_sang, "k_ketemu": n_k, "dct": ws_s._jml["dct"], "oase": ws_s._jml["oase"],
+    info = {"hari": hari, "baru": sorted(baru), "mesin": len(semua), "durasi>=60": n_sang, "k_ketemu": n_k, "dct": jml["dct"], "oase": jml["oase"],
             "diganti": p["dobel_rekap"]}
-    return nama, out.getvalue(), info
+    return nama, data_xlsx, info
 
 def gabung(rekap_lama=None, dt_harian=(), oase=None, tiket=None):
     """Tanpa konfirmasi: tanggal dobel langsung diganti data baru."""
@@ -641,6 +784,9 @@ def _buat_dan_tampilkan(p):
 BULAN_ID = ["", "Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli",
             "Agustus", "September", "Oktober", "November", "Desember"]
 FOLDER_DRIVE = "/content/drive/MyDrive/Rekap Sanggahan"
+SUBFOLDER_INPUT = "INPUT"
+SUBFOLDER_SELESAI = "SUDAH DIPROSES"
+EKSTENSI_INPUT = (".xlsx", ".xls", ".csv", ".xlsm")
 
 def nama_file_bulan(tgl):
     return f"REKAP DT {BULAN_ID[tgl.month]} {tgl.year}.xlsx"
@@ -673,10 +819,40 @@ def jalankan():
 
     drive.mount("/content/drive")
     os.makedirs(FOLDER_DRIVE, exist_ok=True)
-    print(f"Folder rekap di Drive: My Drive/Rekap Sanggahan\n")
-    print("Pilih file Laporan DT Harian (boleh beberapa hari sekaligus) + file OASE + file RepOverTicket.")
-    print("Kalau hanya mau download rekap yang sudah ada, klik Cancel upload.\n")
-    up = files.upload()
+    folder_in = os.path.join(FOLDER_DRIVE, SUBFOLDER_INPUT)
+    folder_ok = os.path.join(folder_in, SUBFOLDER_SELESAI)
+    os.makedirs(folder_ok, exist_ok=True)
+    print("Folder rekap di Drive : My Drive/Rekap Sanggahan")
+    print(f"Folder input di Drive : My Drive/Rekap Sanggahan/{SUBFOLDER_INPUT}\n")
+
+    file_input = sorted(f for f in os.listdir(folder_in)
+                        if f.lower().endswith(EKSTENSI_INPUT) and os.path.isfile(os.path.join(folder_in, f)))
+    if file_input:
+        print(f"Ada {len(file_input)} file di folder INPUT, dipakai langsung (tidak perlu upload):")
+        up = {}
+        for f in file_input:
+            with open(os.path.join(folder_in, f), "rb") as fh:
+                up[f] = fh.read()
+            print(f"  - {f}")
+        print()
+    else:
+        print("Folder INPUT kosong -> upload lewat tombol di bawah.")
+        print("Pilih file Laporan DT Harian + file OASE + file RepOverTicket.")
+        print("TIPS: untuk banyak file / file besar (mis. 1 bulan), taruh file-nya di folder")
+        print(f"      My Drive/Rekap Sanggahan/{SUBFOLDER_INPUT} lalu Run all lagi (tanpa upload).")
+        print("Kalau hanya mau download rekap yang sudah ada, klik Cancel upload.\n")
+        up = files.upload()
+
+    def pindahkan_input():
+        if not file_input:
+            return
+        cap = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        for f in file_input:
+            try:
+                shutil.move(os.path.join(folder_in, f), os.path.join(folder_ok, f"{cap} {f}"))
+            except Exception as e:
+                print(f"  (gagal memindahkan {f}: {e})")
+        print(f"\nFile di folder INPUT sudah dipindah ke INPUT/{SUBFOLDER_SELESAI}.")
 
     per_bulan = {}   # (tahun, bulan) -> list bytes
     oase, tiket = {}, {}
@@ -780,7 +956,7 @@ def jalankan():
             _tombol_file(path)
 
     if not pesan:
-        kerjakan(); return
+        kerjakan(); pindahkan_input(); return
     display(HTML('<div style="background:#fff3cd;border:1px solid #e0a800;border-radius:6px;padding:10px 14px;'
                  'margin:8px 0;color:#664d03;font-size:14px">&#9888; <b>PERINGATAN</b><br>'
                  + "<br>".join(pesan) + "<br><br>Yakin mau lanjut?</div>"))
@@ -790,11 +966,13 @@ def jalankan():
     def _lanjut(_):
         lanjut.disabled = batal.disabled = True
         with out:
-            kerjakan()
+            kerjakan(); pindahkan_input()
     def _batal(_):
         lanjut.disabled = batal.disabled = True
         with out:
             print("Dibatalkan. Rekap di Drive tidak diubah. Jalankan ulang (Run all) untuk upload lagi.")
+            if file_input:
+                print(f"File di folder INPUT tidak dipindah. Hapus/ganti file yang salah di folder INPUT dulu.")
             ada = [path for path, _ in tugas if os.path.exists(path)]
             if ada:
                 print("\nDownload rekap yang sekarang ada di Drive:")
