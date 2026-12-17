@@ -117,7 +117,7 @@ G1 = [_gaya(s) for s in FORMAT["S1"]]
 G2 = [_gaya(s) for s in FORMAT["S2"]]
 G3 = [_gaya(s) for s in FORMAT["S3"]]
 
-FORMULA_KOL = (3, 4, 16, 67, 68)   # kolom berisi rumus, selalu dibuat ulang
+FORMULA_KOL = (3, 4, 16)   # kolom berisi rumus, selalu dibuat ulang
 
 def _baris_dt(tgl, data):
     """Ubah data 1 hari DT Harian menjadi baris REKAP DT (list 69 nilai)."""
@@ -134,8 +134,6 @@ def _baris_dt(tgl, data):
             for k, x in enumerate(d[b[kol]]):
                 v[c - 1 + k] = x
             c += 3
-        v[59], v[60] = "-", "-"
-        v[62], v[63], v[64] = d["KOM"][1], d["HW"][1], d["LL"][1]
         hasil.append(v)
     return hasil
 
@@ -158,28 +156,31 @@ def _cell(ws, v, g):
         setattr(c, k, x)
     return c
 
+NKOL = 59   # kolom A..BG (kolom BH dst tidak dipakai)
+
 def _tulis(ws, baris):
     for c, w in FORMAT["W"].items():
-        ws.column_dimensions[COL(c)].width = w
+        if c <= NKOL:
+            ws.column_dimensions[COL(c)].width = w
     for c in FORMAT["HID"]:
-        ws.column_dimensions[COL(c)].hidden = True
+        if c <= NKOL:
+            ws.column_dimensions[COL(c)].hidden = True
     ws.freeze_panes = "G3"
     ws.sheet_view.zoomScale = 70
     for m in FORMAT["M"]:
-        ws.merged_cells.add(m)
-    ws.append([_cell(ws, FORMAT["H1"].get(c), G1[c - 1]) for c in range(1, 70)])
-    ws.append([_cell(ws, FORMAT["H2"].get(c), G2[c - 1]) for c in range(1, 70)])
+        if not m.startswith(("BH", "BI")):
+            ws.merged_cells.add(m)
+    ws.append([_cell(ws, FORMAT["H1"].get(c), G1[c - 1]) for c in range(1, NKOL + 1)])
+    ws.append([_cell(ws, FORMAT["H2"].get(c), G2[c - 1]) for c in range(1, NKOL + 1)])
     r = 3
     for v in baris:
-        v = list(v)
+        v = list(v)[:NKOL]
         v[2] = f'=CONCATENATE(F{r}," ",B{r})'
         v[3] = f'=IF(E{r}<=7,"W1",IF(E{r}<=14,"W2",IF(E{r}<=21,"W3","W4")))'
         v[15] = f'=CONCATENATE(N{r}," ",O{r})'
-        v[66] = f"=BK{r}+BL{r}+BM{r}"
-        v[67] = f"=BO{r}"
-        ws.append([_cell(ws, v[c], G3[c]) for c in range(69)])
+        ws.append([_cell(ws, v[c], G3[c]) for c in range(NKOL)])
         r += 1
-    ws.auto_filter.ref = f"A2:BQ{max(r - 1, 2)}"
+    ws.auto_filter.ref = f"A2:{COL(NKOL)}{max(r - 1, 2)}"
 
 def _hari(v):
     try:
