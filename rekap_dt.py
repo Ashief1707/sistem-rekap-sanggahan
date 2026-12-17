@@ -462,6 +462,122 @@ def buat_rekap(file_bytes):
     """Versi lama (1 file DT Harian saja)."""
     return gabung(None, [file_bytes])
 
+# ---------- Konversi format: .xls / HTML-xls / XML-2003 / CSV -> .xlsx ----------
+def _pastikan_xlrd():
+    try:
+        import xlrd
+    except ImportError:
+        import subprocess, sys
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "xlrd"], check=True)
+        import xlrd
+    return xlrd
+
+def _sheets_ke_xlsx(sheets):
+    """sheets: list (nama, iterable baris). Hasil: bytes .xlsx (nilai saja)."""
+    wb = openpyxl.Workbook(write_only=True)
+    for nama, baris in sheets:
+        ws = wb.create_sheet(str(nama)[:31] or "Sheet")
+        for r in baris:
+            ws.append(list(r))
+    out = io.BytesIO(); wb.save(out)
+    return out.getvalue()
+
+def _xls_biner(fb):
+    xlrd = _pastikan_xlrd()
+    bk = xlrd.open_workbook(file_contents=fb)
+    def baris(sh):
+        for i in range(sh.nrows):
+            r = []
+            for j in range(sh.ncols):
+                c = sh.cell(i, j)
+                if c.ctype == xlrd.XL_CELL_DATE:
+                    try:
+                        r.append(xlrd.xldate.xldate_as_datetime(c.value, bk.datemode))
+                    except Exception:
+                        r.append(c.value)
+                elif c.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
+                    r.append(None)
+                elif c.ctype == xlrd.XL_CELL_ERROR:
+                    r.append(None)
+                elif c.ctype == xlrd.XL_CELL_NUMBER and float(c.value).is_integer():
+                    r.append(int(c.value))
+                else:
+                    r.append(c.value)
+            yield r
+    return _sheets_ke_xlsx([(sh.name, baris(sh)) for sh in bk.sheets()])
+
+def _xml2003(teks):
+    import xml.etree.ElementTree as ET
+    ns = {"ss": "urn:schemas-microsoft-com:office:spreadsheet"}
+    root = ET.fromstring(teks)
+    sheets = []
+    for wsx in root.findall("ss:Worksheet", ns):
+        rows = []
+        for row in wsx.findall(".//ss:Row", ns):
+            r = []
+            for cell in row.findall("ss:Cell", ns):
+                idx = cell.get("{urn:schemas-microsoft-com:office:spreadsheet}Index")
+                if idx:
+                    r += [None] * (int(idx) - 1 - len(r))
+                d = cell.find("ss:Data", ns)
+                v = d.text if d is not None else None
+                if d is not None and v is not None:
+                    t = d.get("{urn:schemas-microsoft-com:office:spreadsheet}Type")
+                    if t == "Number":
+                        v = float(v); v = int(v) if v.is_integer() else v
+                    elif t == "DateTime":
+                        v = _ke_waktu(v.replace("T", " ").split(".")[0]) or v
+                r.append(v)
+            rows.append(r)
+        sheets.append((wsx.get("{urn:schemas-microsoft-com:office:spreadsheet}Name") or "Sheet", rows))
+    return _sheets_ke_xlsx(sheets)
+
+def _html_xls(teks):
+    import pandas as pd
+    tabel = pd.read_html(io.StringIO(teks), header=None)
+    def bersih(v):
+        try:
+            if pd.isna(v):
+                return None
+        except Exception:
+            pass
+        return v.item() if hasattr(v, "item") else v
+    def baris(t):
+        if not isinstance(t.columns, pd.RangeIndex):   # judul tabel (thead) ikut jadi baris pertama
+            if isinstance(t.columns, pd.MultiIndex):
+                for lv in range(t.columns.nlevels):
+                    yield [str(c[lv]) if not str(c[lv]).startswith("Unnamed") else None for c in t.columns]
+            else:
+                yield [str(c) if not str(c).startswith("Unnamed") else None for c in t.columns]
+        for r in t.itertuples(index=False):
+            yield [bersih(v) for v in r]
+    return _sheets_ke_xlsx([(f"Sheet{i+1}", baris(t)) for i, t in enumerate(tabel)])
+
+def _csv(teks):
+    import csv
+    dialek = csv.Sniffer().sniff(teks[:5000], delimiters=",;\t|")
+    return _sheets_ke_xlsx([("Sheet1", csv.reader(io.StringIO(teks), dialek))])
+
+def ke_xlsx(fb):
+    """Ubah file apa pun (xlsx/xls/HTML-xls/XML-2003/CSV) menjadi bytes .xlsx."""
+    if fb[:2] == b"PK":
+        return fb
+    if fb[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":     # .xls asli (Excel 97-2003)
+        return _xls_biner(fb)
+    for enc in ("utf-8-sig", "utf-16", "cp1252"):
+        try:
+            teks = fb.decode(enc); break
+        except UnicodeDecodeError:
+            continue
+    else:
+        raise ValueError("format file tidak dikenali")
+    awal = teks.lstrip()[:2000].lower()
+    if "urn:schemas-microsoft-com:office:spreadsheet" in teks[:5000] and awal.startswith("<?xml"):
+        return _xml2003(teks)
+    if "<table" in teks.lower():
+        return _html_xls(teks)
+    return _csv(teks)
+
 def _header_tiket(rows):
     for r in rows[:10]:
         h = [str(x).strip() for x in r]
@@ -566,6 +682,9 @@ def jalankan():
     oase, tiket = {}, {}
     for nama_file, isi in up.items():
         try:
+            if isi[:2] != b"PK":
+                print(f"Mengubah {nama_file} ke .xlsx ...")
+                isi = ke_xlsx(isi)
             j = _jenis_file(isi)
         except Exception as e:
             print(f"Lewati {nama_file}: bukan file Excel yang bisa dibaca ({e})"); continue
