@@ -809,6 +809,10 @@ def _rekap_di_drive():
     import os, glob
     return sorted(p for p in glob.glob(os.path.join(FOLDER_DRIVE, "REKAP DT *.xlsx")) if "cadangan" not in p)
 
+def _esc(t):
+    import html
+    return html.escape(str(t))
+
 def jalankan():
     """Mode Google Drive: rekap per bulan disimpan di My Drive/Rekap Sanggahan.
     Cukup upload DT Harian; rekap bulan itu di Drive otomatis bertambah."""
@@ -843,19 +847,29 @@ def jalankan():
         print("Kalau hanya mau download rekap yang sudah ada, klik Cancel upload.\n")
         up = files.upload()
 
+    dipakai, dilewati = [], []   # dilewati: (nama file, alasan)
+    def lewati(nama, alasan):
+        dilewati.append((nama, alasan))
+        print(f"  >> DILEWATI {nama}: {alasan}")
+
     def pindahkan_input():
-        if not file_input:
+        pindah = [f for f in file_input if f in dipakai]
+        if not pindah:
             return
         cap = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-        for f in file_input:
+        for f in pindah:
             try:
                 shutil.move(os.path.join(folder_in, f), os.path.join(folder_ok, f"{cap} {f}"))
             except Exception as e:
                 print(f"  (gagal memindahkan {f}: {e})")
-        print(f"\nFile di folder INPUT sudah dipindah ke INPUT/{SUBFOLDER_SELESAI}.")
+        print(f"\nFile yang dipakai sudah dipindah ke INPUT/{SUBFOLDER_SELESAI}.")
+        sisa = [f for f in file_input if f not in dipakai]
+        if sisa:
+            print(f"File yang dilewati tetap di folder INPUT: {', '.join(sisa)}")
 
     per_bulan = {}   # (tahun, bulan) -> list bytes
     oase, tiket = {}, {}
+    asal_oase, asal_tiket = {}, {}   # nama file -> set (tahun, bulan)
     for nama_file, isi in up.items():
         try:
             if isi[:2] != b"PK":
@@ -863,14 +877,17 @@ def jalankan():
                 isi = ke_xlsx(isi)
             j = _jenis_file(isi)
         except Exception as e:
-            print(f"Lewati {nama_file}: bukan file Excel yang bisa dibaca ({e})"); continue
+            lewati(nama_file, f"file tidak bisa dibuka sebagai Excel/CSV ({e})"); continue
         if j == "oase":
             print(f"OASE             : {nama_file}  (membaca, bisa 1-2 menit...)")
             try:
                 o = baca_oase(isi)
             except Exception as e:
-                print(f"  GAGAL membaca OASE: {e}"); continue
+                lewati(nama_file, f"terbaca sebagai OASE tapi isinya tidak cocok ({e})"); continue
+            if not o:
+                lewati(nama_file, "terbaca sebagai OASE tapi tidak ada data yang bisa dipakai"); continue
             oase.update(o)
+            asal_oase[nama_file] = {(t.year, t.month) for _, t in o}
             hr = sorted({t for _, t in o})
             if hr:
                 print(f"  {sum(v[0] is not None for v in o.values())} WSID-tanggal dengan COM-ATM DOWN, tanggal {hr[0]:%d-%m-%Y} s.d. {hr[-1]:%d-%m-%Y}")
@@ -880,18 +897,28 @@ def jalankan():
             try:
                 t = baca_tiket(isi)
             except Exception as e:
-                print(f"  GAGAL membaca RepOverTicket: {e}"); continue
+                lewati(nama_file, f"terbaca sebagai RepOverTicket tapi isinya tidak cocok ({e})"); continue
+            if not t:
+                lewati(nama_file, "terbaca sebagai RepOverTicket tapi tidak ada data yang bisa dipakai"); continue
             tiket.update(t)
+            asal_tiket[nama_file] = {(d.year, d.month) for _, d in t}
             hr = sorted({d for _, d in t})
             if hr:
                 print(f"  {len(t)} WSID-tanggal, tanggal {hr[0]:%d-%m-%Y} s.d. {hr[-1]:%d-%m-%Y}")
             continue
+        if j == "rekap":
+            lewati(nama_file, "ini file REKAP (ada sheet REKAP DT), bukan DT Harian / OASE / RepOverTicket. "
+                              "File rekap tidak perlu diupload, sistem memakai rekap yang ada di Drive"); continue
         if j != "dt":
-            print(f"Lewati {nama_file}: bukan file DT Harian, OASE, maupun RepOverTicket"); continue
+            lewati(nama_file, "format tidak cocok. DT Harian harus punya sheet 'atm' dan 'ats'; "
+                              "OASE harus punya kolom WSID, Start Time, End Time; "
+                              "RepOverTicket harus punya kolom Problem dan Time Problem"); continue
         try:
             tgl = _tanggal(openpyxl.load_workbook(io.BytesIO(isi), read_only=True))
+            baca_dt_harian(isi)
         except Exception as e:
-            print(f"Lewati {nama_file}: {e}"); continue
+            lewati(nama_file, f"terbaca sebagai DT Harian tapi formatnya tidak cocok ({e})"); continue
+        dipakai.append(nama_file)
         per_bulan.setdefault((tgl.year, tgl.month), []).append(isi)
         print(f"DT Harian tgl {tgl:%d-%m-%Y} : {nama_file}")
     # bulan yang hanya ada di OASE: perbarui K1/K2 rekap yang sudah ada di Drive
@@ -899,6 +926,18 @@ def jalankan():
         if (th, bl) not in per_bulan and os.path.exists(
                 os.path.join(FOLDER_DRIVE, nama_file_bulan(datetime.date(th, bl, 1)))):
             per_bulan[(th, bl)] = []
+    for asal in (asal_oase, asal_tiket):
+        for f, bln in asal.items():
+            if bln & set(per_bulan):
+                dipakai.append(f)
+            else:
+                lewati(f, "tanggalnya (" + ", ".join(f"{BULAN_ID[b]} {t}" for t, b in sorted(bln)) +
+                          ") belum punya rekap di Drive dan tidak ada DT Harian bulan itu yang diupload")
+    if dilewati:
+        display(HTML('<div style="background:#f8d7da;border:1px solid #dc3545;border-radius:6px;padding:10px 14px;'
+                     'margin:8px 0;color:#842029;font-size:14px">&#10060; <b>FILE DILEWATI (format tidak cocok / tidak bisa dipakai)</b><br>'
+                     + "<br>".join(f"&bull; <b>{_esc(n)}</b>: {_esc(a)}" for n, a in dilewati)
+                     + "<br><br>File lain tetap diproses. Perbaiki/ganti file di atas lalu Run all lagi.</div>"))
     if not per_bulan:
         print("Tidak ada file DT Harian yang diupload.")
         ada = _rekap_di_drive()
