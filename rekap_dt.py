@@ -237,11 +237,16 @@ def baca_oase(file_bytes):
         raise ValueError("Kolom WSID / Start Time / End Time tidak ditemukan di file OASE")
     iw, ist, iet = kol["WSID"], kol["Start Time"], kol["End Time"]
     iev, icm = kol.get("Event Code Description"), kol.get("Comment")
-    hasil = {}
+    hasil, komen_lain = {}, {}
     for r in ws.iter_rows(min_row=baris + 1, values_only=True):
         if r[iw] is None:
             continue
         if iev is not None and str(r[iev]).strip() != EVENT_OASE:
+            # simpan comment event lain sebagai cadangan Kategori OASE
+            cm = r[icm] if icm is not None else None
+            st0 = _ke_waktu(r[ist])
+            if st0 and _ada_isi(cm):
+                komen_lain.setdefault((str(r[iw]).strip(), st0.date()), cm)
             continue
         st, et = _ke_waktu(r[ist]), _ke_waktu(r[iet])
         if st is None or et is None:
@@ -253,21 +258,102 @@ def baca_oase(file_bytes):
         if lama is None or (et - st) > (lama[1] - lama[0]):
             hasil[key] = (st, et, r[icm] if icm is not None else None, EVENT_OASE)
     wb.close()
-    return hasil
+    # Kategori OASE: comment kejadian terlama; kalau kosong/"-", pakai comment lain di hari yang sama
+    out = {}
+    for key, (st, et, cm, ev) in hasil.items():
+        if not _ada_isi(cm):
+            cm = komen_lain.get(key)
+        out[key] = (st, et, cm, ev)
+    for key, cm in komen_lain.items():
+        if key not in out:
+            out[key] = (None, None, cm, None)   # tidak ada COM-ATM DOWN, tapi ada comment
+    return out
+
+def _ada_isi(v):
+    return v is not None and str(v).strip() not in ("", "-", "None")
+
+# ---------- RepOverTicket (Kategori DCT) ----------
+def baca_tiket(file_bytes):
+    """Hasil: {(WSID, tanggal): "Problem1 / Problem2"} dari kolom I (Problem)."""
+    rows = []
+    if file_bytes[:2] == b"PK":   # .xlsx
+        wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True, data_only=True)
+        rows = [list(r) for r in wb.worksheets[0].iter_rows(values_only=True)]
+        wb.close()
+        konv = lambda v: _ke_waktu(v) if not isinstance(v, (int, float)) else _serial(v)
+    else:                           # .xls
+        try:
+            import xlrd
+        except ImportError:
+            import subprocess, sys
+            subprocess.run([sys.executable, "-m", "pip", "install", "-q", "xlrd"], check=True)
+            import xlrd
+        sh = xlrd.open_workbook(file_contents=file_bytes).sheet_by_index(0)
+        rows = [sh.row_values(i) for i in range(sh.nrows)]
+        konv = lambda v: _serial(v) if isinstance(v, (int, float)) and v else _ke_waktu(v)
+    hdr = next(i for i, r in enumerate(rows[:10]) if "Problem" in [str(x).strip() for x in r])
+    h = [str(x).strip() for x in rows[hdr]]
+    ip = h.index("Problem")
+    it = h.index("Time Problem") if "Time Problem" in h else 12
+    iw, ik = 3, 4          # D = WSID, E = "WSID tanggal"
+    data = {}
+    for r in rows[hdr + 1:]:
+        if len(r) <= max(ip, it, ik):
+            continue
+        wsid = str(r[iw]).strip() if r[iw] not in (None, "") else ""
+        if not wsid:
+            continue
+        t = konv(r[it])
+        if t is None:
+            continue
+        hari = t.day
+        try:   # tanggal dari kolom "WSID tanggal" kalau ada
+            hari = int(str(r[ik]).split()[-1])
+        except Exception:
+            pass
+        try:
+            tgl = t.date().replace(day=hari)
+        except ValueError:
+            tgl = t.date()
+        p = str(r[ip]).strip()
+        if not p:
+            continue
+        data.setdefault((wsid, tgl), []).append((t, p))
+    out = {}
+    for k, lst in data.items():
+        uniq = []
+        for _, p in sorted(lst):
+            if p not in uniq:
+                uniq.append(p)
+        out[k] = " / ".join(uniq)
+    return out
+
+def _serial(v):
+    return datetime.datetime(1899, 12, 30) + datetime.timedelta(days=float(v))
 
 def _k_lama(file_bytes):
-    """K1/K2 yang sudah tersimpan di sheet SANGGAHAN rekap sebelumnya: {(WSID, hari): (K1, K2)}."""
+    """Isi yang sudah tersimpan di sheet SANGGAHAN rekap sebelumnya:
+    {(WSID, hari): {"k1","k2","dct","oase"}}."""
     wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True)
     hasil = {}
     if "SANGGAHAN" in wb.sheetnames:
-        for r in wb["SANGGAHAN"].iter_rows(min_row=2, max_col=12, values_only=True):
+        for r in wb["SANGGAHAN"].iter_rows(min_row=2, max_col=17, values_only=True):
+            r = list(r) + [None] * (17 - len(r))
             if r[1] is None or r[8] is None:
                 continue
+            try:
+                key = (str(r[1]).strip(), int(r[8]))
+            except Exception:
+                continue
+            e = {}
             if isinstance(r[9], datetime.datetime) and isinstance(r[11], datetime.datetime):
-                try:
-                    hasil[(str(r[1]).strip(), int(r[8]))] = (r[9], r[11])
-                except Exception:
-                    pass
+                e["k1"], e["k2"] = r[9], r[11]
+            if _ada_isi(r[15]):
+                e["dct"] = r[15]
+            if _ada_isi(r[16]):
+                e["oase"] = r[16]
+            if e:
+                hasil[key] = e
     wb.close()
     return hasil
 
@@ -279,13 +365,14 @@ def _tulis_sanggahan(ws, baris_rekap, kmap):
     ws.freeze_panes = "C2"
     ws.append([_cell(ws, SFORMAT["H"][c], SG1[c]) for c in range(SNKOL)])
     r, ketemu = 2, 0
+    ws._jml = {"dct": 0, "oase": 0}
     for v in baris_rekap:
         if (v[30] or 0) < BATAS_MENIT:
             continue
         wsid, hari = str(v[5]), _hari(v)
-        k = kmap.get((wsid, hari))
-        k1, k2 = (k[0], k[1]) if k else (NA, NA)
-        ketemu += bool(k)
+        k = kmap.get((wsid, hari), {})
+        k1, k2 = (k["k1"], k["k2"]) if "k1" in k else (NA, NA)
+        ketemu += "k1" in k
         x = [None] * SNKOL
         x[0] = f'=CONCATENATE(B{r}," ",I{r})'
         x[1] = wsid
@@ -299,12 +386,15 @@ def _tulis_sanggahan(ws, baris_rekap, kmap):
         x[10] = hari
         x[11] = k2
         x[12] = f"=L{r}-J{r}"  # DURASI = K2 - K1
+        x[15] = k.get("dct", "-")    # Kategori DCT  (RepOverTicket kolom I Problem)
+        x[16] = k.get("oase", "-")   # Kategori OASE (OASE kolom U Comment)
+        ws._jml["dct"] += "dct" in k; ws._jml["oase"] += "oase" in k
         ws.append([_cell(ws, x[c], SG3[c]) for c in range(SNKOL)])
         r += 1
     ws.auto_filter.ref = f"A1:{COL(SNKOL)}{max(r - 1, 1)}"
     return r - 2, ketemu
 
-def siapkan(rekap_lama=None, dt_harian=(), oase=None, th_bl=None):
+def siapkan(rekap_lama=None, dt_harian=(), oase=None, th_bl=None, tiket=None):
     """Baca semua file & cari tanggal dobel. Belum membuat rekap."""
     baru, bulan, dobel_upload = {}, None, []
     for fb in dt_harian:
@@ -316,11 +406,28 @@ def siapkan(rekap_lama=None, dt_harian=(), oase=None, th_bl=None):
     lama = _baris_rekap(rekap_lama) if rekap_lama else []
     hari_lama = {_hari(v) for v in lama}
     kmap = _k_lama(rekap_lama) if rekap_lama else {}
-    if oase:   # data OASE baru menimpa K1/K2 lama untuk tanggal yang ada di OASE
-        th_bl = th_bl or ((bulan.year, bulan.month) if bulan else None)
-        for (w, tgl), val in oase.items():
-            if th_bl is None or (tgl.year, tgl.month) == th_bl:
-                kmap[(w, tgl.day)] = (val[0], val[1])
+    th_bl = th_bl or ((bulan.year, bulan.month) if bulan else None)
+    cocok = lambda tgl: th_bl is None or (tgl.year, tgl.month) == th_bl
+    if oase:   # data OASE baru menimpa isi lama untuk tanggal yang ada di file OASE
+        hari_oase = {t.day for _, t in oase if cocok(t)}
+        for key, e in kmap.items():
+            if key[1] in hari_oase:
+                e.pop("k1", None); e.pop("k2", None); e.pop("oase", None)
+        for (w, tgl), (st, et, cm, _) in oase.items():
+            if cocok(tgl):
+                e = kmap.setdefault((w, tgl.day), {})
+                if st is not None:
+                    e["k1"], e["k2"] = st, et
+                if _ada_isi(cm):
+                    e["oase"] = str(cm).strip()
+    if tiket:  # RepOverTicket baru menimpa Kategori DCT untuk tanggal yang ada di file tiket
+        hari_t = {t.day for _, t in tiket if cocok(t)}
+        for key, e in kmap.items():
+            if key[1] in hari_t:
+                e.pop("dct", None)
+        for (w, tgl), p in tiket.items():
+            if cocok(tgl):
+                kmap.setdefault((w, tgl.day), {})["dct"] = p
     return {"baru": baru, "bulan": bulan, "lama": lama, "kmap": kmap,
             "dobel_rekap": sorted(set(baru) & hari_lama),
             "dobel_upload": sorted(set(dobel_upload))}
@@ -333,7 +440,8 @@ def proses(p):
     semua.sort(key=lambda v: (_hari(v), 0 if v[0] == "ATM" else 1))
     wb = openpyxl.Workbook(write_only=True)
     _tulis(wb.create_sheet("REKAP DT"), semua)
-    n_sang, n_k = _tulis_sanggahan(wb.create_sheet("SANGGAHAN"), semua, p["kmap"])
+    ws_s = wb.create_sheet("SANGGAHAN")
+    n_sang, n_k = _tulis_sanggahan(ws_s, semua, p["kmap"])
     out = io.BytesIO(); wb.save(out)
     hari = sorted({_hari(v) for v in semua})
     if bulan:
@@ -342,19 +450,35 @@ def proses(p):
                 else f"REKAP DT Harian {a:%d-%m-%Y} sd {b:%d-%m-%Y}.xlsx")
     else:
         nama = "REKAP DT Harian.xlsx"
-    info = {"hari": hari, "baru": sorted(baru), "mesin": len(semua), "durasi>=60": n_sang, "k_ketemu": n_k,
+    info = {"hari": hari, "baru": sorted(baru), "mesin": len(semua), "durasi>=60": n_sang, "k_ketemu": n_k, "dct": ws_s._jml["dct"], "oase": ws_s._jml["oase"],
             "diganti": p["dobel_rekap"]}
     return nama, out.getvalue(), info
 
-def gabung(rekap_lama=None, dt_harian=(), oase=None):
+def gabung(rekap_lama=None, dt_harian=(), oase=None, tiket=None):
     """Tanpa konfirmasi: tanggal dobel langsung diganti data baru."""
-    return proses(siapkan(rekap_lama, dt_harian, oase))
+    return proses(siapkan(rekap_lama, dt_harian, oase, None, tiket))
 
 def buat_rekap(file_bytes):
     """Versi lama (1 file DT Harian saja)."""
     return gabung(None, [file_bytes])
 
+def _header_tiket(rows):
+    for r in rows[:10]:
+        h = [str(x).strip() for x in r]
+        if "Problem" in h and "Time Problem" in h:
+            return True
+    return False
+
 def _jenis_file(fb):
+    if fb[:2] != b"PK":   # bukan .xlsx -> coba sebagai .xls (RepOverTicket)
+        try:
+            import xlrd
+        except ImportError:
+            import subprocess, sys
+            subprocess.run([sys.executable, "-m", "pip", "install", "-q", "xlrd"], check=True)
+            import xlrd
+        sh = xlrd.open_workbook(file_contents=fb).sheet_by_index(0)
+        return "tiket" if _header_tiket([sh.row_values(i) for i in range(min(10, sh.nrows))]) else None
     wb = openpyxl.load_workbook(io.BytesIO(fb), read_only=True)
     try:
         nama = [x.strip().lower() for x in wb.sheetnames]
@@ -365,6 +489,8 @@ def _jenis_file(fb):
         for ws in wb.worksheets[:3]:
             if _cari_header_oase(ws)[0]:
                 return "oase"
+        if _header_tiket([list(r) for r in wb.worksheets[0].iter_rows(max_row=10, values_only=True)]):
+            return "tiket"
         return None
     finally:
         wb.close()
@@ -432,12 +558,12 @@ def jalankan():
     drive.mount("/content/drive")
     os.makedirs(FOLDER_DRIVE, exist_ok=True)
     print(f"Folder rekap di Drive: My Drive/Rekap Sanggahan\n")
-    print("Pilih file Laporan DT Harian (boleh beberapa hari sekaligus) + file OASE.")
+    print("Pilih file Laporan DT Harian (boleh beberapa hari sekaligus) + file OASE + file RepOverTicket.")
     print("Kalau hanya mau download rekap yang sudah ada, klik Cancel upload.\n")
     up = files.upload()
 
     per_bulan = {}   # (tahun, bulan) -> list bytes
-    oase = {}
+    oase, tiket = {}, {}
     for nama_file, isi in up.items():
         try:
             j = _jenis_file(isi)
@@ -452,10 +578,21 @@ def jalankan():
             oase.update(o)
             hr = sorted({t for _, t in o})
             if hr:
-                print(f"  {len(o)} kejadian COM-ATM DOWN, tanggal {hr[0]:%d-%m-%Y} s.d. {hr[-1]:%d-%m-%Y}")
+                print(f"  {sum(v[0] is not None for v in o.values())} WSID-tanggal dengan COM-ATM DOWN, tanggal {hr[0]:%d-%m-%Y} s.d. {hr[-1]:%d-%m-%Y}")
+            continue
+        if j == "tiket":
+            print(f"RepOverTicket    : {nama_file}")
+            try:
+                t = baca_tiket(isi)
+            except Exception as e:
+                print(f"  GAGAL membaca RepOverTicket: {e}"); continue
+            tiket.update(t)
+            hr = sorted({d for _, d in t})
+            if hr:
+                print(f"  {len(t)} WSID-tanggal, tanggal {hr[0]:%d-%m-%Y} s.d. {hr[-1]:%d-%m-%Y}")
             continue
         if j != "dt":
-            print(f"Lewati {nama_file}: bukan file DT Harian maupun OASE"); continue
+            print(f"Lewati {nama_file}: bukan file DT Harian, OASE, maupun RepOverTicket"); continue
         try:
             tgl = _tanggal(openpyxl.load_workbook(io.BytesIO(isi), read_only=True))
         except Exception as e:
@@ -463,7 +600,7 @@ def jalankan():
         per_bulan.setdefault((tgl.year, tgl.month), []).append(isi)
         print(f"DT Harian tgl {tgl:%d-%m-%Y} : {nama_file}")
     # bulan yang hanya ada di OASE: perbarui K1/K2 rekap yang sudah ada di Drive
-    for th, bl in sorted({(t.year, t.month) for _, t in oase}):
+    for th, bl in sorted({(t.year, t.month) for _, t in list(oase) + list(tiket)}):
         if (th, bl) not in per_bulan and os.path.exists(
                 os.path.join(FOLDER_DRIVE, nama_file_bulan(datetime.date(th, bl, 1)))):
             per_bulan[(th, bl)] = []
@@ -485,7 +622,7 @@ def jalankan():
         try:
             if not dts and not lama:
                 continue
-            p = siapkan(lama, dts, oase, (th, bl))
+            p = siapkan(lama, dts, oase, (th, bl), tiket)
         except Exception as e:
             print(f"GAGAL membaca: {e}"); return
         tugas.append((path, p))
@@ -516,9 +653,11 @@ def jalankan():
             print(f"  Total baris      : {info['mesin']}")
             print(f"  Sheet SANGGAHAN  : {info['durasi>=60']} mesin (>= 60 menit), "
                   f"K1/K2 ketemu di OASE: {info['k_ketemu']}, #N/A: {info['durasi>=60'] - info['k_ketemu']}")
-            if not oase:
-                print("  (File OASE tidak diupload: K1/K2 untuk tanggal baru masih #N/A. "
-                      "Upload OASE kapan saja untuk mengisinya.)")
+            print(f"  Kategori DCT terisi: {info['dct']}  |  Kategori OASE terisi: {info['oase']}")
+            if not oase or not tiket:
+                kurang = " & ".join(x for x, ada in (("OASE", oase), ("RepOverTicket", tiket)) if not ada)
+                print(f"  (File {kurang} tidak diupload: kolomnya untuk tanggal baru masih #N/A / '-'. "
+                      f"Upload kapan saja untuk mengisinya.)")
             _tombol_file(path)
 
     if not pesan:
