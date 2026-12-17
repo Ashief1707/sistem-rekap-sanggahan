@@ -821,13 +821,14 @@ def jalankan():
     from IPython.display import HTML, display
     import ipywidgets as w
 
-    drive.mount("/content/drive")
+    import contextlib
+    if not os.path.ismount("/content/drive"):
+        with contextlib.redirect_stdout(io.StringIO()):
+            drive.mount("/content/drive")
     os.makedirs(FOLDER_DRIVE, exist_ok=True)
     folder_in = os.path.join(FOLDER_DRIVE, SUBFOLDER_INPUT)
     folder_ok = os.path.join(folder_in, SUBFOLDER_SELESAI)
     os.makedirs(folder_ok, exist_ok=True)
-    print("Folder rekap di Drive : My Drive/Rekap Sanggahan")
-    print(f"Folder input di Drive : My Drive/Rekap Sanggahan/{SUBFOLDER_INPUT}\n")
 
     file_input = sorted(f for f in os.listdir(folder_in)
                         if f.lower().endswith(EKSTENSI_INPUT) and os.path.isfile(os.path.join(folder_in, f)))
@@ -840,11 +841,10 @@ def jalankan():
             print(f"  - {f}")
         print()
     else:
-        print("Folder INPUT kosong -> upload lewat tombol di bawah.")
-        print("Pilih file Laporan DT Harian + file OASE + file RepOverTicket.")
-        print("TIPS: untuk banyak file / file besar (mis. 1 bulan), taruh file-nya di folder")
-        print(f"      My Drive/Rekap Sanggahan/{SUBFOLDER_INPUT} lalu Run all lagi (tanpa upload).")
-        print("Kalau hanya mau download rekap yang sudah ada, klik Cancel upload.\n")
+        print("Upload file Laporan DT Harian + OASE + RepOverTicket lewat tombol di bawah.")
+        print(f"Kalau file besar: taruh file di Google Drive folder Rekap Sanggahan/{SUBFOLDER_INPUT},")
+        print("lalu jalankan kode lagi tanpa upload.")
+        print("Hanya mau download rekap? Klik Cancel upload.\n")
         up = files.upload()
 
     dipakai, dilewati = [], []   # dilewati: (nama file, alasan)
@@ -941,6 +941,8 @@ def jalankan():
     if not per_bulan:
         print("Tidak ada file DT Harian yang diupload.")
         ada = _rekap_di_drive()
+        if not ada:
+            print("Belum ada rekap di Drive.")
         if ada:
             print("\nRekap yang sudah ada di Drive (klik untuk download):")
             for p in ada:
