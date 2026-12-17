@@ -276,6 +276,24 @@ FOLDER_DRIVE = "/content/drive/MyDrive/Rekap Sanggahan"
 def nama_file_bulan(tgl):
     return f"REKAP DT {BULAN_ID[tgl.month]} {tgl.year}.xlsx"
 
+def _tombol_file(path, label=None):
+    """Tombol Download untuk file yang sudah tersimpan (diunduh hanya saat diklik)."""
+    import os
+    from google.colab import files
+    from IPython.display import display
+    import ipywidgets as w
+    nama = os.path.basename(path)
+    b = w.Button(description=label or f"Download {nama}", button_style="success", icon="download",
+                 layout=w.Layout(width="auto"))
+    def _klik(_):
+        files.download(path)
+    b.on_click(_klik)
+    display(b)
+
+def _rekap_di_drive():
+    import os, glob
+    return sorted(p for p in glob.glob(os.path.join(FOLDER_DRIVE, "REKAP DT *.xlsx")) if "cadangan" not in p)
+
 def jalankan():
     """Mode Google Drive: rekap per bulan disimpan di My Drive/Rekap Sanggahan.
     Cukup upload DT Harian; rekap bulan itu di Drive otomatis bertambah."""
@@ -287,7 +305,8 @@ def jalankan():
     drive.mount("/content/drive")
     os.makedirs(FOLDER_DRIVE, exist_ok=True)
     print(f"Folder rekap di Drive: My Drive/Rekap Sanggahan\n")
-    print("Pilih file Laporan DT Harian (boleh beberapa hari sekaligus).\n")
+    print("Pilih file Laporan DT Harian (boleh beberapa hari sekaligus).")
+    print("Kalau hanya mau download rekap yang sudah ada, klik Cancel upload.\n")
     up = files.upload()
 
     per_bulan = {}   # (tahun, bulan) -> list bytes
@@ -305,7 +324,13 @@ def jalankan():
         per_bulan.setdefault((tgl.year, tgl.month), []).append(isi)
         print(f"DT Harian tgl {tgl:%d-%m-%Y} : {nama_file}")
     if not per_bulan:
-        print("Tidak ada file DT Harian yang bisa diproses."); return
+        print("Tidak ada file DT Harian yang diupload.")
+        ada = _rekap_di_drive()
+        if ada:
+            print("\nRekap yang sudah ada di Drive (klik untuk download):")
+            for p in ada:
+                _tombol_file(p)
+        return
 
     print("\nMembaca rekap di Drive...")
     tugas, pesan = [], []
@@ -343,7 +368,7 @@ def jalankan():
             if info["diganti"]:
                 print(f"  Diganti data baru: {', '.join(map(str, info['diganti']))}")
             print(f"  Total baris      : {info['mesin']}  |  Durasi >= 60: {info['durasi>=60']}")
-            _tombol_download(os.path.basename(path), data)
+            _tombol_file(path)
 
     if not pesan:
         kerjakan(); return
@@ -361,5 +386,10 @@ def jalankan():
         lanjut.disabled = batal.disabled = True
         with out:
             print("Dibatalkan. Rekap di Drive tidak diubah. Jalankan ulang (Run all) untuk upload lagi.")
+            ada = [path for path, _ in tugas if os.path.exists(path)]
+            if ada:
+                print("\nDownload rekap yang sekarang ada di Drive:")
+                for p in ada:
+                    _tombol_file(p)
     lanjut.on_click(_lanjut); batal.on_click(_batal)
     display(w.HBox([lanjut, batal]), out)
