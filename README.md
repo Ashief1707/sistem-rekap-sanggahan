@@ -8,11 +8,13 @@ Kode untuk membuat **REKAP DT harian (berjalan per bulan)** dari file *Laporan D
 ## Cara pakai di Colab
 1. Buka notebook di Colab, klik **Runtime → Run all**.
 2. Izinkan akses **Google Drive** (pilih akun yang login di Colab).
-3. Klik **Choose Files**, pilih file Laporan DT Harian (boleh beberapa hari).
+3. Klik **Choose Files**, pilih file Laporan DT Harian (boleh beberapa hari) dan file **OASE**.
 4. Rekap bulan itu disimpan/ditambah otomatis di **My Drive/Rekap Sanggahan/REKAP DT <Bulan> <Tahun>.xlsx**
    (versi sebelumnya disimpan sebagai "(cadangan sebelumnya)").
 5. Kalau tanggal sudah ada di rekap, muncul **peringatan** dengan tombol **Lanjut** (data lama tanggal itu
    diganti data baru) atau **Batal** (rekap di Drive tidak diubah).
-6. Tombol hijau **Download** tetap ada untuk mengunduh hasil.
+6. Sheet **SANGGAHAN** berisi mesin dengan Total DUR ≥ 60 menit. K1/K2 = Start/End Time OASE
+   (event COM-ATM HAS BEEN MARKED DOWN, WSID + tanggal, kejadian terlama, dibulatkan ke menit), DURASI = K2 − K1.
+7. Tombol hijau **Download** tetap ada untuk mengunduh hasil.
 
 Kalau kode di repo ini diperbarui, cukup **Run all** lagi.

@@ -191,7 +191,120 @@ def _hari(v):
     except Exception:
         return 0
 
-def siapkan(rekap_lama=None, dt_harian=()):
+# =====================================================================
+# SHEET SANGGAHAN
+# Mesin dengan Total DUR >= 60. K1/K2 = Start/End Time OASE
+# (event COM-ATM HAS BEEN MARKED DOWN, dicari pakai WSID + tanggal,
+#  kalau ada beberapa kejadian di hari itu diambil yang TERLAMA).
+# K1/K2 dibulatkan ke bawah per menit (detik = 0). DURASI = K2 - K1.
+# =====================================================================
+SFORMAT = json.loads(r'''{"H":[null,"Wsid",null,null,"Lokasi","DESKCP","PKT","Jam Opr","Tgl Awal","K1","Tgl Akhir","K2","DURASI","STATUS","Problem","Kategori DCT","Kategori OASE","Lampiran","Keterangan","Validasi PIC","Nama PIC","Keterangan"],"S1":[{"f":["Calibri",11.0,false,"000000"],"al":[null,null,false]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",8.0,true,null],"al":["center","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"92D050","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"4F81BD","bd":["thin","thin","thin",null],"nf":"dd/mm/yy\\ hh:mm"},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"92D050","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"4F81BD","bd":["thin","thin","thin",null],"nf":"dd/mm/yy\\ hh:mm"},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"EB4747","bd":["thin","thin","thin",null],"nf":"[m]"},{"f":["Calibri",10.0,true,"FFFFFF"],"al":["center","center",false],"bg":"ED0789","bd":["thin","thin","thin",null],"nf":"[m]"},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"FFFF00","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"FFFF00","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",true],"bg":"FFFF00","bd":["thin","thin","thin",null]},{"f":["Calibri",10.0,true,null],"al":["center","center",false],"bg":"FFFF00","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["left","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,"000000"],"al":["center","center",false],"bg":"ED7D31","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,"000000"],"al":["center","center",false],"bg":"ED7D31","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,"000000"],"al":["center","center",false],"bg":"ED7D31","bd":["thin","thin","thin",null]}],"S3":[{"f":["Calibri",11.0,false,"000000"],"al":[null,"center",false]},{"f":["Calibri",9.0,false,"000000"],"al":["center","center",false],"nf":"@"},{"f":["Calibri",9.0,false,"000000"],"al":["center","center",false],"bg":"E2F0D9"},{"f":["Arial",8.0,false,null],"al":["center","top",false],"bg":"FFFF00"},{"f":["Calibri",9.0,false,"000000"],"al":[null,"center",false]},{"f":["Calibri",9.0,false,"000000"],"al":[null,"center",false]},{"f":["Calibri",11.0,false,"000000"],"al":[null,null,false]},{"f":["Calibri",11.0,false,"000000"],"al":["center","center",false]},{"f":["Calibri",9.0,false,"000000"],"al":["center","center",false],"bd":["thin","thin","thin","thin"]},{"f":["Calibri",9.0,false,"000000"],"al":["center","center",false],"nf":"dd/mm/yy\\ hh:mm"},{"f":["Calibri",9.0,false,"000000"],"al":["center","center",false],"bd":["thin","thin","thin","thin"]},{"f":["Calibri",9.0,false,"000000"],"al":["center","center",false],"nf":"dd/mm/yy\\ hh:mm"},{"f":["Calibri",11.0,false,"000000"],"al":["center","center",false],"nf":"[m]"},{"f":["Calibri",12.0,false,"000000"],"al":["center","center",true],"bg":"AEECC1"},{"f":["Calibri",11.0,false,"000000"],"al":["center","center",false]},{"f":["Calibri",9.0,false,"000000"],"al":["left","center",false]},{"f":["Calibri",9.0,false,"000000"],"al":["left","center",false]},{"f":["Arial",10.0,false,null],"al":[null,null,false]},{"f":["Calibri",11.0,false,"000000"],"al":[null,null,false]},{"f":["Calibri",11.0,false,"000000"],"al":[null,null,false]},{"f":["Calibri",11.0,false,"000000"],"al":[null,null,false]},{"f":["Calibri",11.0,false,"000000"],"al":[null,null,false]}],"W":{"1":12,"2":9.13,"3":10.63,"4":18.41,"5":18.41,"6":20.47,"7":13.15,"8":27.78,"9":8.89,"10":18.03,"11":8.89,"12":19.14,"13":13.11,"14":21.81,"15":21.81,"16":30.73,"17":41.35,"18":35.55,"19":21.75},"HID":[3,4,15]}''')
+SFORMAT["W"] = {int(k): v for k, v in SFORMAT["W"].items()}
+SG1 = [_gaya(s) for s in SFORMAT["S1"]]
+SG3 = [_gaya(s) for s in SFORMAT["S3"]]
+SNKOL = len(SFORMAT["H"])          # 22 kolom (A..V)
+EVENT_OASE = "COM-ATM HAS BEEN MARKED DOWN"
+NA = "#N/A"
+
+def _ke_waktu(v):
+    if isinstance(v, datetime.datetime):
+        return v
+    if isinstance(v, str):
+        v = v.strip()
+        for f in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%d/%m/%Y %H:%M:%S", "%m/%d/%Y %H:%M:%S"):
+            try:
+                return datetime.datetime.strptime(v, f)
+            except ValueError:
+                pass
+    return None
+
+def _cari_header_oase(ws):
+    for i, r in enumerate(ws.iter_rows(max_row=10, values_only=True)):
+        nama = [str(v).strip() if v is not None else "" for v in r]
+        if "WSID" in nama and "Start Time" in nama and "End Time" in nama:
+            return i + 1, {n: k for k, n in enumerate(nama) if n}
+    return None, None
+
+def baca_oase(file_bytes):
+    """Hasil: {(WSID, tanggal): (start, end, comment, event)} -> kejadian terlama per hari."""
+    wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True)
+    ws = None
+    for s in wb.worksheets:
+        baris, kol = _cari_header_oase(s)
+        if baris:
+            ws = s; break
+    if ws is None:
+        raise ValueError("Kolom WSID / Start Time / End Time tidak ditemukan di file OASE")
+    iw, ist, iet = kol["WSID"], kol["Start Time"], kol["End Time"]
+    iev, icm = kol.get("Event Code Description"), kol.get("Comment")
+    hasil = {}
+    for r in ws.iter_rows(min_row=baris + 1, values_only=True):
+        if r[iw] is None:
+            continue
+        if iev is not None and str(r[iev]).strip() != EVENT_OASE:
+            continue
+        st, et = _ke_waktu(r[ist]), _ke_waktu(r[iet])
+        if st is None or et is None:
+            continue
+        st = st.replace(second=0, microsecond=0)   # FLOOR ke menit (detik = 0)
+        et = et.replace(second=0, microsecond=0)
+        key = (str(r[iw]).strip(), st.date())
+        lama = hasil.get(key)
+        if lama is None or (et - st) > (lama[1] - lama[0]):
+            hasil[key] = (st, et, r[icm] if icm is not None else None, EVENT_OASE)
+    wb.close()
+    return hasil
+
+def _k_lama(file_bytes):
+    """K1/K2 yang sudah tersimpan di sheet SANGGAHAN rekap sebelumnya: {(WSID, hari): (K1, K2)}."""
+    wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True)
+    hasil = {}
+    if "SANGGAHAN" in wb.sheetnames:
+        for r in wb["SANGGAHAN"].iter_rows(min_row=2, max_col=12, values_only=True):
+            if r[1] is None or r[8] is None:
+                continue
+            if isinstance(r[9], datetime.datetime) and isinstance(r[11], datetime.datetime):
+                try:
+                    hasil[(str(r[1]).strip(), int(r[8]))] = (r[9], r[11])
+                except Exception:
+                    pass
+    wb.close()
+    return hasil
+
+def _tulis_sanggahan(ws, baris_rekap, kmap):
+    for c, w in SFORMAT["W"].items():
+        ws.column_dimensions[COL(c)].width = w
+    for c in SFORMAT["HID"]:
+        ws.column_dimensions[COL(c)].hidden = True
+    ws.freeze_panes = "C2"
+    ws.append([_cell(ws, SFORMAT["H"][c], SG1[c]) for c in range(SNKOL)])
+    r, ketemu = 2, 0
+    for v in baris_rekap:
+        if (v[30] or 0) < BATAS_MENIT:
+            continue
+        wsid, hari = str(v[5]), _hari(v)
+        k = kmap.get((wsid, hari))
+        k1, k2 = (k[0], k[1]) if k else (NA, NA)
+        ketemu += bool(k)
+        x = [None] * SNKOL
+        x[0] = f'=CONCATENATE(B{r}," ",I{r})'
+        x[1] = wsid
+        x[2] = f"{wsid} {hari}"
+        x[3] = f'=CONCATENATE(B{r}," ",I{r}," ",R{r})'
+        x[4] = v[8]            # Lokasi
+        x[5] = v[11]           # DESKCP
+        x[7] = f"{v[13] or ''} {v[14] or ''}".strip()   # Jam Opr = HARI + JAM
+        x[8] = hari
+        x[9] = k1
+        x[10] = hari
+        x[11] = k2
+        x[12] = f"=L{r}-J{r}"  # DURASI = K2 - K1
+        ws.append([_cell(ws, x[c], SG3[c]) for c in range(SNKOL)])
+        r += 1
+    ws.auto_filter.ref = f"A1:{COL(SNKOL)}{max(r - 1, 1)}"
+    return r - 2, ketemu
+
+def siapkan(rekap_lama=None, dt_harian=(), oase=None, th_bl=None):
     """Baca semua file & cari tanggal dobel. Belum membuat rekap."""
     baru, bulan, dobel_upload = {}, None, []
     for fb in dt_harian:
@@ -202,7 +315,13 @@ def siapkan(rekap_lama=None, dt_harian=()):
         bulan = tgl if bulan is None or tgl > bulan else bulan
     lama = _baris_rekap(rekap_lama) if rekap_lama else []
     hari_lama = {_hari(v) for v in lama}
-    return {"baru": baru, "bulan": bulan, "lama": lama,
+    kmap = _k_lama(rekap_lama) if rekap_lama else {}
+    if oase:   # data OASE baru menimpa K1/K2 lama untuk tanggal yang ada di OASE
+        th_bl = th_bl or ((bulan.year, bulan.month) if bulan else None)
+        for (w, tgl), val in oase.items():
+            if th_bl is None or (tgl.year, tgl.month) == th_bl:
+                kmap[(w, tgl.day)] = (val[0], val[1])
+    return {"baru": baru, "bulan": bulan, "lama": lama, "kmap": kmap,
             "dobel_rekap": sorted(set(baru) & hari_lama),
             "dobel_upload": sorted(set(dobel_upload))}
 
@@ -214,8 +333,7 @@ def proses(p):
     semua.sort(key=lambda v: (_hari(v), 0 if v[0] == "ATM" else 1))
     wb = openpyxl.Workbook(write_only=True)
     _tulis(wb.create_sheet("REKAP DT"), semua)
-    besar = [v for v in semua if (v[30] or 0) >= BATAS_MENIT]
-    _tulis(wb.create_sheet(f"DURASI >={BATAS_MENIT}"), besar)
+    n_sang, n_k = _tulis_sanggahan(wb.create_sheet("SANGGAHAN"), semua, p["kmap"])
     out = io.BytesIO(); wb.save(out)
     hari = sorted({_hari(v) for v in semua})
     if bulan:
@@ -224,13 +342,13 @@ def proses(p):
                 else f"REKAP DT Harian {a:%d-%m-%Y} sd {b:%d-%m-%Y}.xlsx")
     else:
         nama = "REKAP DT Harian.xlsx"
-    info = {"hari": hari, "baru": sorted(baru), "mesin": len(semua), "durasi>=60": len(besar),
+    info = {"hari": hari, "baru": sorted(baru), "mesin": len(semua), "durasi>=60": n_sang, "k_ketemu": n_k,
             "diganti": p["dobel_rekap"]}
     return nama, out.getvalue(), info
 
-def gabung(rekap_lama=None, dt_harian=()):
+def gabung(rekap_lama=None, dt_harian=(), oase=None):
     """Tanpa konfirmasi: tanggal dobel langsung diganti data baru."""
-    return proses(siapkan(rekap_lama, dt_harian))
+    return proses(siapkan(rekap_lama, dt_harian, oase))
 
 def buat_rekap(file_bytes):
     """Versi lama (1 file DT Harian saja)."""
@@ -238,13 +356,18 @@ def buat_rekap(file_bytes):
 
 def _jenis_file(fb):
     wb = openpyxl.load_workbook(io.BytesIO(fb), read_only=True)
-    nama = [s.strip().lower() for s in wb.sheetnames]
-    wb.close()
-    if "rekap dt" in nama:
-        return "rekap"
-    if "atm" in nama and "ats" in nama:
-        return "dt"
-    return None
+    try:
+        nama = [x.strip().lower() for x in wb.sheetnames]
+        if "rekap dt" in nama:
+            return "rekap"
+        if "atm" in nama and "ats" in nama:
+            return "dt"
+        for ws in wb.worksheets[:3]:
+            if _cari_header_oase(ws)[0]:
+                return "oase"
+        return None
+    finally:
+        wb.close()
 
 # ---------- dipanggil dari notebook Colab ----------
 def _tombol_download(nama, data):
@@ -309,24 +432,41 @@ def jalankan():
     drive.mount("/content/drive")
     os.makedirs(FOLDER_DRIVE, exist_ok=True)
     print(f"Folder rekap di Drive: My Drive/Rekap Sanggahan\n")
-    print("Pilih file Laporan DT Harian (boleh beberapa hari sekaligus).")
+    print("Pilih file Laporan DT Harian (boleh beberapa hari sekaligus) + file OASE.")
     print("Kalau hanya mau download rekap yang sudah ada, klik Cancel upload.\n")
     up = files.upload()
 
     per_bulan = {}   # (tahun, bulan) -> list bytes
+    oase = {}
     for nama_file, isi in up.items():
         try:
             j = _jenis_file(isi)
         except Exception as e:
             print(f"Lewati {nama_file}: bukan file Excel yang bisa dibaca ({e})"); continue
+        if j == "oase":
+            print(f"OASE             : {nama_file}  (membaca, bisa 1-2 menit...)")
+            try:
+                o = baca_oase(isi)
+            except Exception as e:
+                print(f"  GAGAL membaca OASE: {e}"); continue
+            oase.update(o)
+            hr = sorted({t for _, t in o})
+            if hr:
+                print(f"  {len(o)} kejadian COM-ATM DOWN, tanggal {hr[0]:%d-%m-%Y} s.d. {hr[-1]:%d-%m-%Y}")
+            continue
         if j != "dt":
-            print(f"Lewati {nama_file}: bukan file Laporan DT Harian (tidak ada sheet atm/ats)"); continue
+            print(f"Lewati {nama_file}: bukan file DT Harian maupun OASE"); continue
         try:
             tgl = _tanggal(openpyxl.load_workbook(io.BytesIO(isi), read_only=True))
         except Exception as e:
             print(f"Lewati {nama_file}: {e}"); continue
         per_bulan.setdefault((tgl.year, tgl.month), []).append(isi)
         print(f"DT Harian tgl {tgl:%d-%m-%Y} : {nama_file}")
+    # bulan yang hanya ada di OASE: perbarui K1/K2 rekap yang sudah ada di Drive
+    for th, bl in sorted({(t.year, t.month) for _, t in oase}):
+        if (th, bl) not in per_bulan and os.path.exists(
+                os.path.join(FOLDER_DRIVE, nama_file_bulan(datetime.date(th, bl, 1)))):
+            per_bulan[(th, bl)] = []
     if not per_bulan:
         print("Tidak ada file DT Harian yang diupload.")
         ada = _rekap_di_drive()
@@ -343,7 +483,9 @@ def jalankan():
         lama = open(path, "rb").read() if os.path.exists(path) else None
         print(f"  {os.path.basename(path)} : " + ("ada, akan disambung" if lama else "belum ada, dibuat baru"))
         try:
-            p = siapkan(lama, dts)
+            if not dts and not lama:
+                continue
+            p = siapkan(lama, dts, oase, (th, bl))
         except Exception as e:
             print(f"GAGAL membaca: {e}"); return
         tugas.append((path, p))
@@ -368,10 +510,15 @@ def jalankan():
                 f.write(data)
             print(f"Tersimpan di Drive: My Drive/Rekap Sanggahan/{os.path.basename(path)}")
             print(f"  Tanggal di rekap : {', '.join(map(str, info['hari']))}")
-            print(f"  Tanggal baru     : {', '.join(map(str, info['baru']))}")
+            print(f"  Tanggal baru     : {', '.join(map(str, info['baru'])) or '-'}")
             if info["diganti"]:
                 print(f"  Diganti data baru: {', '.join(map(str, info['diganti']))}")
-            print(f"  Total baris      : {info['mesin']}  |  Durasi >= 60: {info['durasi>=60']}")
+            print(f"  Total baris      : {info['mesin']}")
+            print(f"  Sheet SANGGAHAN  : {info['durasi>=60']} mesin (>= 60 menit), "
+                  f"K1/K2 ketemu di OASE: {info['k_ketemu']}, #N/A: {info['durasi>=60'] - info['k_ketemu']}")
+            if not oase:
+                print("  (File OASE tidak diupload: K1/K2 untuk tanggal baru masih #N/A. "
+                      "Upload OASE kapan saja untuk mengisinya.)")
             _tombol_file(path)
 
     if not pesan:
