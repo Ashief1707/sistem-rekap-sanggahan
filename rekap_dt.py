@@ -96,6 +96,9 @@ FORMAT = json.loads(r'''{"H1":{"1":"JENIS MESIN","2":"TGL","3":"GBG","5":"Tgl","
 FORMAT["H1"] = {int(k): v for k, v in FORMAT["H1"].items()}
 FORMAT["H2"] = {int(k): v for k, v in FORMAT["H2"].items()}
 FORMAT["W"] = {int(k): v for k, v in FORMAT["W"].items()}
+FORMAT["H1"][16] = "JAM OPR"          # kolom P = gabungan HARI + JAM
+FORMAT["M"].append("P1:P2")
+FORMAT["W"][16] = 24
 
 def _gaya(s):
     """Ubah 1 deskripsi gaya jadi objek openpyxl."""
