@@ -255,8 +255,7 @@ def baca_oase(file_bytes):
         if icm is not None and not _ada_isi(cm):
             # kejadian COM-ATM tanpa Comment tidak dipakai untuk K1/K2 (sama seperti rekap manual)
             continue
-        st = st.replace(second=0, microsecond=0)   # FLOOR ke menit (detik = 0)
-        et = et.replace(second=0, microsecond=0)
+        # jam asli (dengan detik) disimpan; FLOOR ke menit dilakukan saat ditulis ke K1/K2
         key = (str(r[iw]).strip(), st.date())
         lama = hasil.get(key)
         if lama is None or st < lama[0]:   # kejadian pertama (Start Time paling awal) yang ada Comment-nya
@@ -341,13 +340,15 @@ def _k_lama(file_bytes):
     wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True)
     hasil = {}
     if SHEET_DATA in wb.sheetnames:
-        for r in wb[SHEET_DATA].iter_rows(min_row=2, max_col=6, values_only=True):
-            r = list(r) + [None] * (6 - len(r))
+        for r in wb[SHEET_DATA].iter_rows(min_row=2, max_col=7, values_only=True):
+            r = list(r) + [None] * (7 - len(r))
             if r[0] is None or r[1] is None:
                 continue
             e = {}
             if isinstance(r[2], datetime.datetime) and isinstance(r[3], datetime.datetime):
                 e["k1"], e["k2"] = r[2], r[3]
+                if isinstance(r[6], (int, float)):
+                    e["dur"] = datetime.timedelta(days=r[6])
             if _ada_isi(r[4]): e["dct"] = r[4]
             if _ada_isi(r[5]): e["oase"] = r[5]
             if e:
@@ -430,12 +431,14 @@ def siapkan(rekap_lama=None, dt_harian=(), oase=None, th_bl=None, tiket=None):
         hari_oase = {t.day for _, t in oase if cocok(t)}
         for key, e in kmap.items():
             if key[1] in hari_oase:
-                e.pop("k1", None); e.pop("k2", None); e.pop("oase", None)
+                e.pop("k1", None); e.pop("k2", None); e.pop("dur", None); e.pop("oase", None)
         for (w, tgl), (st, et, cm, _) in oase.items():
             if cocok(tgl):
                 e = kmap.setdefault((w, tgl.day), {})
                 if st is not None:
-                    e["k1"], e["k2"] = st, et
+                    fl = lambda t: t.replace(second=0, microsecond=0)   # FLOOR ke menit (detik = 0)
+                    e["k1"], e["k2"] = fl(st), fl(et)
+                    e["dur"] = et - st      # DURASI dari jam asli (dengan detik), sama seperti manual
                 if _ada_isi(cm):
                     e["oase"] = str(cm).strip()
     if tiket:  # RepOverTicket baru menimpa Kategori DCT untuk tanggal yang ada di file tiket
@@ -588,7 +591,8 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap):
         x[9] = k["k1"] if "k1" in k else NA
         x[10] = hari
         x[11] = k["k2"] if "k1" in k else NA
-        x[12] = f"=L{n}-J{n}"
+        # DURASI: dari jam asli OASE (dengan detik) kalau ada; kalau tidak, K2 - K1
+        x[12] = k["dur"].total_seconds() / 86400 if "dur" in k else f"=L{n}-J{n}"
         x[15] = k.get("dct", "-")
         x[16] = k.get("oase", "-")
         n_k += "k1" in k; jml["dct"] += "dct" in k; jml["oase"] += "oase" in k
@@ -600,7 +604,7 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap):
     # supaya tidak hilang saat file OASE / RepOverTicket diupload terpisah
     wd = P.wb.add_worksheet(SHEET_DATA)
     wd.hide()
-    for c, h in enumerate(["WSID", "HARI", "K1", "K2", "DCT", "OASE"]):
+    for c, h in enumerate(["WSID", "HARI", "K1", "K2", "DCT", "OASE", "DURASI"]):
         wd.write(0, c, h)
     fdt = P.wb.add_format({"num_format": "yyyy-mm-dd hh:mm"})
     i = 1
@@ -611,6 +615,7 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap):
             wd.write_datetime(i, 3, e["k2"], fdt)
         if "dct" in e: wd.write_string(i, 4, str(e["dct"]))
         if "oase" in e: wd.write_string(i, 5, str(e["oase"]))
+        if "dur" in e: wd.write_number(i, 6, e["dur"].total_seconds() / 86400)
         i += 1
     return r - 1, n_k, jml
 
