@@ -77,10 +77,23 @@ def baca_dt_harian(file_bytes):
     tgl = _tanggal(wb)
     semua = []
     for nama, jenis in (("atm", "ATM"), ("ats", "ATS")):
-        ws = next((s for s in wb.worksheets if s.title.strip().lower() == nama), None)
-        if ws is None:
-            raise ValueError(f"Sheet '{nama}' tidak ada di file")
-        data, blok = _baca_sheet(ws, jenis)
+        # sheet "atm"/"ats"; kalau tidak ada atau kosong, pakai "atm total"/"ats total"
+        kandidat = [s for n in (nama, nama + " total") for s in wb.worksheets
+                    if " ".join(s.title.lower().split()) == n]
+        if not kandidat:
+            raise ValueError(f"Sheet '{nama}' / '{nama} total' tidak ada di file")
+        data, blok = [], {}
+        for ws in kandidat:
+            try:
+                d, b = _baca_sheet(ws, jenis)
+            except Exception:
+                continue
+            if d:
+                data, blok = d, b; break
+            if not blok:
+                blok = b
+        if not data:
+            raise ValueError(f"Sheet '{nama}' / '{nama} total' tidak berisi data mesin")
         kol = 1 if jenis == "ATM" else 2
         hilang = [b[kol] for b in BLOK if b[kol] not in blok]
         if hilang:
@@ -786,7 +799,8 @@ def _jenis_file(fb):
         nama = [x.strip().lower() for x in wb.sheetnames]
         if "rekap dt" in nama:
             return "rekap"
-        if "atm" in nama and "ats" in nama:
+        nama2 = {" ".join(x.split()) for x in nama}
+        if nama2 & {"atm", "atm total"} and nama2 & {"ats", "ats total"}:
             return "dt"
         for ws in wb.worksheets[:3]:
             if _cari_header_oase(ws)[0]:
