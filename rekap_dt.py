@@ -226,7 +226,7 @@ def _cari_header_oase(ws):
     return None, None
 
 def baca_oase(file_bytes):
-    """Hasil: {(WSID, tanggal): (start, end, comment, event)} -> kejadian terlama per hari."""
+    """Hasil: {(WSID, tanggal): (start, end, comment, event)} -> kejadian pertama (paling awal) per hari."""
     wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True)
     ws = None
     for s in wb.worksheets:
@@ -255,10 +255,10 @@ def baca_oase(file_bytes):
         et = et.replace(second=0, microsecond=0)
         key = (str(r[iw]).strip(), st.date())
         lama = hasil.get(key)
-        if lama is None or (et - st) > (lama[1] - lama[0]):
+        if lama is None or st < lama[0]:   # kejadian pertama (Start Time paling awal)
             hasil[key] = (st, et, r[icm] if icm is not None else None, EVENT_OASE)
     wb.close()
-    # Kategori OASE: comment kejadian terlama; kalau kosong/"-", pakai comment lain di hari yang sama
+    # Kategori OASE: comment kejadian pertama; kalau kosong/"-", pakai comment lain di hari yang sama
     out = {}
     for key, (st, et, cm, ev) in hasil.items():
         if not _ada_isi(cm):
