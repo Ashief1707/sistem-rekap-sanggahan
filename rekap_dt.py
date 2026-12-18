@@ -288,6 +288,25 @@ def baca_oase(file_bytes):
 def _ada_isi(v):
     return v is not None and str(v).strip() not in ("", "-", "None")
 
+# Comment OASE yang isinya hanya follow up / arahkan tim / jam operasional / progres vendor
+# dianggap TIDAK ADA keterangan (mesin tidak masuk SANGGAHAN kalau DCT juga kosong).
+_POLA_FOLLOWUP = re.compile(
+    r"^(fu\b|fu-\d|follow ?up|.*\b(di)?arahkan\b|.*mengarahkan|.*\bmohon\b.*\b(team|tim|flm)\b|"
+    r"dear (team|rekan)|rekan \w+\s*$|.*progres vendor|"
+    r"(jam operasional\s*)?(mon|tue|wed|thu|fri|sat|sun)-(mon|tue|wed|thu|fri|sat|sun)\s*\(\d\d:\d\d\s*-\s*\d\d:\d\d\)\s*$)",
+    re.I | re.S)
+
+def _oase_hanya_followup(v):
+    """True kalau semua bagian Comment OASE ([user isi] [user isi] ...) hanya follow up / jam opr."""
+    if not _ada_isi(v):
+        return True
+    bagian = re.findall(r"\[\s*\S+\s+(.*?)\]", str(v), re.S) or [str(v)]
+    for b in bagian:
+        t = " ".join(b.split())
+        if t and not _POLA_FOLLOWUP.match(t):
+            return False
+    return True
+
 # ---------- RepOverTicket (Kategori DCT) ----------
 def baca_tiket(file_bytes):
     """Hasil: {(WSID, tanggal): "Problem1 / Problem2"} dari kolom Problem, hanya Bank = BCA.
@@ -587,8 +606,8 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap):
             continue
         wsid, hari = str(v[5]), _hari(v)
         k = kmap.get((wsid, hari), {})
-        if "dct" not in k and "oase" not in k:
-            # filter: Comment OASE "-"/tidak ada DAN Problem DCT tidak ada -> tidak masuk SANGGAHAN
+        if "dct" not in k and _oase_hanya_followup(k.get("oase")):
+            # filter: Problem DCT tidak ada DAN Comment OASE "-"/tidak ada/hanya follow up -> tidak masuk SANGGAHAN
             jml["buang"] += 1
             continue
         n = r + 1
