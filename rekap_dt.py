@@ -291,7 +291,7 @@ def _ada_isi(v):
 # Comment OASE yang isinya hanya follow up / arahkan tim / jam operasional / progres vendor
 # dianggap TIDAK ADA keterangan (mesin tidak masuk SANGGAHAN kalau DCT juga kosong).
 _POLA_FOLLOWUP = re.compile(
-    r"^(fu\b|fu-\d|follow ?up|.*\b(di)?arahkan\b|.*mengarahkan|.*\bmohon\b.*\b(team|tim|flm)\b|"
+    r"^(fu\b|fu[-\s]?\d|follow ?up|.*\b(di)?arahkan\b|.*mengarahkan|.*\bmohon\b.*\b(team|tim|flm)\b|"
     r"dear (team|rekan)|rekan \w+\s*$|.*progres vendor|"
     r"(jam operasional\s*)?(mon|tue|wed|thu|fri|sat|sun)-(mon|tue|wed|thu|fri|sat|sun)\s*\(\d\d:\d\d\s*-\s*\d\d:\d\d\)\s*$)",
     re.I | re.S)
