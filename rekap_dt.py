@@ -274,7 +274,8 @@ def _ada_isi(v):
 
 # ---------- RepOverTicket (Kategori DCT) ----------
 def baca_tiket(file_bytes):
-    """Hasil: {(WSID, tanggal): "Problem1 / Problem2"} dari kolom I (Problem)."""
+    """Hasil: {(WSID, tanggal): "Problem1 / Problem2"} dari kolom Problem, hanya Bank = BCA.
+    WSID dari kolom ID ("BCA-ZP3L" -> "ZP3L"), tanggal dari kolom Time Problem."""
     rows = []
     if file_bytes[:2] == b"PK":   # .xlsx
         wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True, data_only=True)
@@ -292,33 +293,30 @@ def baca_tiket(file_bytes):
         rows = [sh.row_values(i) for i in range(sh.nrows)]
         konv = lambda v: _serial(v) if isinstance(v, (int, float)) and v else _ke_waktu(v)
     hdr = next(i for i, r in enumerate(rows[:10]) if "Problem" in [str(x).strip() for x in r])
-    h = [str(x).strip() for x in rows[hdr]]
+    h = [str(x).strip() if x is not None else "" for x in rows[hdr]]
     ip = h.index("Problem")
     it = h.index("Time Problem") if "Time Problem" in h else 12
-    iw, ik = 3, 4          # D = WSID, E = "WSID tanggal"
+    ib = h.index("Bank") if "Bank" in h else None
+    iid = h.index("ID") if "ID" in h else 2
     data = {}
     for r in rows[hdr + 1:]:
-        if len(r) <= max(ip, it, ik):
+        if len(r) <= max(ip, it, iid):
             continue
-        wsid = str(r[iw]).strip() if r[iw] not in (None, "") else ""
+        bank = str(r[ib]).strip().upper() if ib is not None and r[ib] not in (None, "") else "BCA"
+        if bank != "BCA":          # hanya tiket mesin BCA
+            continue
+        wsid = str(r[iid]).strip() if r[iid] not in (None, "") else ""
+        if wsid.upper().startswith("BCA-"):   # kolom ID: "BCA-ZP3L" -> "ZP3L"
+            wsid = wsid[4:].strip()
         if not wsid:
             continue
         t = konv(r[it])
         if t is None:
             continue
-        hari = t.day
-        try:   # tanggal dari kolom "WSID tanggal" kalau ada
-            hari = int(str(r[ik]).split()[-1])
-        except Exception:
-            pass
-        try:
-            tgl = t.date().replace(day=hari)
-        except ValueError:
-            tgl = t.date()
         p = str(r[ip]).strip() if r[ip] is not None else ""
         if not _ada_isi(p):
             continue
-        data.setdefault((wsid, tgl), []).append((t, p))
+        data.setdefault((wsid, t.date()), []).append((t, p))
     out = {}
     for k, lst in data.items():
         uniq = []
