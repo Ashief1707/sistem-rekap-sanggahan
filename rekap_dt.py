@@ -226,7 +226,7 @@ def _cari_header_oase(ws):
     return None, None
 
 def baca_oase(file_bytes):
-    """Hasil: {(WSID, tanggal): (start, end, comment, event)} -> kejadian pertama (paling awal) per hari."""
+    """Hasil: {(WSID, tanggal): (start, end, comment, event)} -> kejadian COM-ATM pertama (paling awal) yang Comment-nya terisi, per hari."""
     wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True)
     ws = None
     for s in wb.worksheets:
@@ -251,11 +251,15 @@ def baca_oase(file_bytes):
         st, et = _ke_waktu(r[ist]), _ke_waktu(r[iet])
         if st is None or et is None:
             continue
+        cm = r[icm] if icm is not None else None
+        if icm is not None and not _ada_isi(cm):
+            # kejadian COM-ATM tanpa Comment tidak dipakai untuk K1/K2 (sama seperti rekap manual)
+            continue
         st = st.replace(second=0, microsecond=0)   # FLOOR ke menit (detik = 0)
         et = et.replace(second=0, microsecond=0)
         key = (str(r[iw]).strip(), st.date())
         lama = hasil.get(key)
-        if lama is None or st < lama[0]:   # kejadian pertama (Start Time paling awal)
+        if lama is None or st < lama[0]:   # kejadian pertama (Start Time paling awal) yang ada Comment-nya
             hasil[key] = (st, et, r[icm] if icm is not None else None, EVENT_OASE)
     wb.close()
     # Kategori OASE: comment kejadian pertama; kalau kosong/"-", pakai comment lain di hari yang sama
