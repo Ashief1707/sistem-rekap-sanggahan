@@ -211,7 +211,7 @@ def _hari(v):
 #  kalau ada beberapa kejadian di hari itu diambil yang TERLAMA).
 # K1/K2 dibulatkan ke bawah per menit (detik = 0). DURASI = K2 - K1.
 # =====================================================================
-SFORMAT = json.loads(r'''{"H":[null,"Wsid",null,null,"Lokasi","DESKCP","PKT","Jam Opr","Tgl Awal","K1","Tgl Akhir","K2","DURASI","STATUS","Problem","Kategori DCT","Kategori OASE","Lampiran","Keterangan","Validasi PIC","Nama PIC","Keterangan"],"S1":[{"f":["Calibri",11.0,false,"000000"],"al":[null,null,false]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",8.0,true,null],"al":["center","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"92D050","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"4F81BD","bd":["thin","thin","thin",null],"nf":"dd/mm/yy\\ hh:mm"},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"92D050","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"4F81BD","bd":["thin","thin","thin",null],"nf":"dd/mm/yy\\ hh:mm"},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"EB4747","bd":["thin","thin","thin",null],"nf":"[m]"},{"f":["Calibri",10.0,true,"FFFFFF"],"al":["center","center",false],"bg":"ED0789","bd":["thin","thin","thin",null],"nf":"[m]"},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"FFFF00","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"FFFF00","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",true],"bg":"FFFF00","bd":["thin","thin","thin",null]},{"f":["Calibri",10.0,true,null],"al":["center","center",false],"bg":"FFFF00","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["left","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,"000000"],"al":["center","center",false],"bg":"ED7D31","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,"000000"],"al":["center","center",false],"bg":"ED7D31","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,"000000"],"al":["center","center",false],"bg":"ED7D31","bd":["thin","thin","thin",null]}],"S3":[{"f":["Calibri",11.0,false,"000000"],"al":[null,"center",false]},{"f":["Calibri",9.0,false,"000000"],"al":["center","center",false],"nf":"@"},{"f":["Calibri",9.0,false,"000000"],"al":["center","center",false],"bg":"E2F0D9"},{"f":["Arial",8.0,false,null],"al":["center","top",false],"bg":"FFFF00"},{"f":["Calibri",9.0,false,"000000"],"al":[null,"center",false]},{"f":["Calibri",9.0,false,"000000"],"al":[null,"center",false]},{"f":["Calibri",11.0,false,"000000"],"al":[null,null,false]},{"f":["Calibri",11.0,false,"000000"],"al":["center","center",false]},{"f":["Calibri",9.0,false,"000000"],"al":["center","center",false],"bd":["thin","thin","thin","thin"]},{"f":["Calibri",9.0,false,"000000"],"al":["center","center",false],"nf":"dd/mm/yy\\ hh:mm"},{"f":["Calibri",9.0,false,"000000"],"al":["center","center",false],"bd":["thin","thin","thin","thin"]},{"f":["Calibri",9.0,false,"000000"],"al":["center","center",false],"nf":"dd/mm/yy\\ hh:mm"},{"f":["Calibri",11.0,false,"000000"],"al":["center","center",false],"nf":"[m]"},{"f":["Calibri",12.0,false,"000000"],"al":["center","center",true],"bg":"AEECC1"},{"f":["Calibri",11.0,false,"000000"],"al":["center","center",false]},{"f":["Calibri",9.0,false,"000000"],"al":["left","center",false]},{"f":["Calibri",9.0,false,"000000"],"al":["left","center",false]},{"f":["Arial",10.0,false,null],"al":[null,null,false]},{"f":["Calibri",11.0,false,"000000"],"al":[null,null,false]},{"f":["Calibri",11.0,false,"000000"],"al":[null,null,false]},{"f":["Calibri",11.0,false,"000000"],"al":[null,null,false]},{"f":["Calibri",11.0,false,"000000"],"al":[null,null,false]}],"W":{"1":12,"2":9.13,"3":10.63,"4":18.41,"5":18.41,"6":20.47,"7":13.15,"8":27.78,"9":8.89,"10":18.03,"11":8.89,"12":19.14,"13":13.11,"14":21.81,"15":21.81,"16":30.73,"17":41.35,"18":35.55,"19":21.75},"HID":[3,4,15]}''')
+SFORMAT = json.loads(r'''{"H":[null,"Wsid",null,null,"Lokasi","DESKCP","PKT","Jam Opr","Tgl Awal","K1","Tgl Akhir","K2","DURASI","STATUS","Problem","Kategori DCT","Kategori OASE","Lampiran","Keterangan","Validasi PIC","Nama PIC","Keterangan"],"S1":[{"f":["Calibri",11.0,false,"000000"],"al":[null,null,false]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",8.0,true,null],"al":["center","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"92D050","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"4F81BD","bd":["thin","thin","thin",null],"nf":"dd/mm/yy\\ hh:mm"},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"92D050","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"4F81BD","bd":["thin","thin","thin",null],"nf":"dd/mm/yy\\ hh:mm"},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"EB4747","bd":["thin","thin","thin",null],"nf":"[m]"},{"f":["Calibri",10.0,true,"FFFFFF"],"al":["center","center",false],"bg":"ED0789","bd":["thin","thin","thin",null],"nf":"[m]"},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"FFFF00","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",false],"bg":"FFFF00","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["center","center",true],"bg":"FFFF00","bd":["thin","thin","thin",null]},{"f":["Calibri",10.0,true,null],"al":["center","center",false],"bg":"FFFF00","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,null],"al":["left","center",false],"bg":"A6A6A6","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,"000000"],"al":["center","center",false],"bg":"ED7D31","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,"000000"],"al":["center","center",false],"bg":"ED7D31","bd":["thin","thin","thin",null]},{"f":["Calibri",12.0,true,"000000"],"al":["center","center",false],"bg":"ED7D31","bd":["thin","thin","thin",null]}],"S3":[{"f":["Calibri",11.0,false,"000000"],"al":[null,"center",false]},{"f":["Calibri",9.0,false,"000000"],"al":["center","center",false],"nf":"@"},{"f":["Calibri",9.0,false,"000000"],"al":["center","center",false],"bg":"E2F0D9"},{"f":["Arial",8.0,false,null],"al":["center","top",false],"bg":"FFFF00"},{"f":["Calibri",9.0,false,"000000"],"al":[null,"center",false]},{"f":["Calibri",9.0,false,"000000"],"al":[null,"center",false]},{"f":["Calibri",11.0,false,"000000"],"al":[null,null,false]},{"f":["Calibri",11.0,false,"000000"],"al":["center","center",false]},{"f":["Calibri",9.0,false,"000000"],"al":["center","center",false],"bd":["thin","thin","thin","thin"]},{"f":["Calibri",9.0,false,"000000"],"al":["center","center",false],"nf":"dd/mm/yy\\ hh:mm"},{"f":["Calibri",9.0,false,"000000"],"al":["center","center",false],"bd":["thin","thin","thin","thin"]},{"f":["Calibri",9.0,false,"000000"],"al":["center","center",false],"nf":"dd/mm/yy\\ hh:mm"},{"f":["Calibri",11.0,false,"000000"],"al":["center","center",false],"nf":"[m]"},{"f":["Calibri",12.0,false,"000000"],"al":["center","center",true],"bg":"AEECC1"},{"f":["Calibri",11.0,false,"000000"],"al":["center","center",false]},{"f":["Calibri",9.0,false,"000000"],"al":["left","center",false]},{"f":["Calibri",9.0,false,"000000"],"al":["left","center",false]},{"f":["Arial",10.0,false,null],"al":[null,null,false]},{"f":["Calibri",11.0,false,"000000"],"al":[null,null,false]},{"f":["Calibri",11.0,false,"000000"],"al":[null,null,false]},{"f":["Calibri",11.0,false,"000000"],"al":[null,null,false]},{"f":["Calibri",11.0,false,"000000"],"al":[null,null,false]}],"W":{"1":12,"2":9.13,"3":10.63,"4":18.41,"5":18.41,"6":20.47,"7":13.15,"8":27.78,"9":8.89,"10":18.03,"11":8.89,"12":19.14,"13":13.11,"14":21.81,"15":21.81,"16":30.73,"17":41.35,"18":35.55,"19":21.75},"HID":[3,4]}''')
 SFORMAT["W"] = {int(k): v for k, v in SFORMAT["W"].items()}
 SG1 = [_gaya(s) for s in SFORMAT["S1"]]
 SG3 = [_gaya(s) for s in SFORMAT["S3"]]
@@ -296,6 +296,50 @@ _POLA_FOLLOWUP = re.compile(
     r"(jam operasional\s*)?(mon|tue|wed|thu|fri|sat|sun)-(mon|tue|wed|thu|fri|sat|sun)\s*\(\d\d:\d\d\s*-\s*\d\d:\d\d\)\s*$)",
     re.I | re.S)
 
+# ---------- Potongan Downtime (STATUS) ----------
+def _header_potongan(row):
+    h = {str(x).strip().upper() for x in row if x is not None}
+    return {"WSID", "PROBLEM", "DATE START", "DATE END"} <= h
+
+def baca_potongan(file_bytes):
+    """Hasil: set {(WSID, PROBLEM, start, end)} (jam di-floor ke menit) dari sheet Potongan Downtime
+    (sheet P01 berisi semua problem). Dipakai untuk kolom STATUS."""
+    wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True, data_only=True)
+    hasil = set()
+    urut = sorted(wb.worksheets, key=lambda w: 0 if w.title.strip().upper() == "P01" else 1)
+    for ws in urut:
+        rows = ws.iter_rows(values_only=True)
+        h = None
+        for i, r in enumerate(rows):
+            if r and _header_potongan(r):
+                h = {str(x).strip().upper(): k for k, x in enumerate(r) if x is not None}; break
+            if i > 10:
+                break
+        if h is None:
+            continue
+        iw, ip, ist, iet = h["WSID"], h["PROBLEM"], h["DATE START"], h["DATE END"]
+        for r in rows:
+            if len(r) <= max(iw, ip, ist, iet) or r[iw] is None:
+                continue
+            st, et = _ke_waktu(r[ist]), _ke_waktu(r[iet])
+            if st is None or et is None or not _ada_isi(r[ip]):
+                continue
+            fl = lambda t: t.replace(second=0, microsecond=0)
+            hasil.add((str(r[iw]).strip(), " ".join(str(r[ip]).split()).upper(), fl(st), fl(et)))
+        if hasil:
+            break
+    wb.close()
+    return hasil
+
+def _problem(k):
+    """Kolom Problem dari keterangan DCT (kalau DCT kosong: dari Comment OASE)."""
+    t = str(k.get("dct") or k.get("oase") or "").upper()
+    if re.search(r"PADAM|LISTRIK|KONSLET|KORSLET|GAMAS", t):
+        return "P05 - Komunikasi"
+    if re.search(r"MODEM|VSAT|V-SAT", t):
+        return "P06 - DIU"
+    return None
+
 def _oase_hanya_followup(v):
     """True kalau semua bagian Comment OASE ([user isi] [user isi] ...) hanya follow up / jam opr."""
     if not _ada_isi(v):
@@ -372,8 +416,8 @@ def _k_lama(file_bytes):
     wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True)
     hasil = {}
     if SHEET_DATA in wb.sheetnames:
-        for r in wb[SHEET_DATA].iter_rows(min_row=2, max_col=7, values_only=True):
-            r = list(r) + [None] * (7 - len(r))
+        for r in wb[SHEET_DATA].iter_rows(min_row=2, max_col=8, values_only=True):
+            r = list(r) + [None] * (8 - len(r))
             if r[0] is None or r[1] is None:
                 continue
             e = {}
@@ -383,6 +427,7 @@ def _k_lama(file_bytes):
                     e["dur"] = datetime.timedelta(days=r[6])
             if _ada_isi(r[4]): e["dct"] = r[4]
             if _ada_isi(r[5]): e["oase"] = r[5]
+            if _ada_isi(r[7]): e["status"] = str(r[7])
             if e:
                 hasil[(str(r[0]).strip(), int(r[1]))] = e
         wb.close()
@@ -445,7 +490,7 @@ def _tulis_sanggahan(ws, baris_rekap, kmap):
     ws.auto_filter.ref = f"A1:{COL(SNKOL)}{max(r - 1, 1)}"
     return r - 2, ketemu
 
-def siapkan(rekap_lama=None, dt_harian=(), oase=None, th_bl=None, tiket=None):
+def siapkan(rekap_lama=None, dt_harian=(), oase=None, th_bl=None, tiket=None, potongan=None):
     """Baca semua file & cari tanggal dobel. Belum membuat rekap."""
     baru, bulan, dobel_upload = {}, None, []
     for fb in dt_harian:
@@ -481,7 +526,9 @@ def siapkan(rekap_lama=None, dt_harian=(), oase=None, th_bl=None, tiket=None):
         for (w, tgl), p in tiket.items():
             if cocok(tgl):
                 kmap.setdefault((w, tgl.day), {})["dct"] = p
-    return {"baru": baru, "bulan": bulan, "lama": lama, "kmap": kmap,
+    if potongan is not None and th_bl:
+        potongan = {x for x in potongan if (x[2].year, x[2].month) == th_bl}
+    return {"baru": baru, "bulan": bulan, "lama": lama, "kmap": kmap, "potongan": potongan,
             "dobel_rekap": sorted(set(baru) & hari_lama),
             "dobel_upload": sorted(set(dobel_upload))}
 
@@ -590,7 +637,7 @@ def _tulis_rekap_xw(P, baris):
         r += 1
     ws.autofilter(1, 0, max(r - 1, 1), NKOL - 1)
 
-def _tulis_sanggahan_xw(P, baris_rekap, kmap):
+def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None):
     ws = P.wb.add_worksheet("SANGGAHAN")
     f1 = [P.fmt(s) for s in SFORMAT["S1"]]
     f3 = [P.fmt(s) for s in SFORMAT["S3"]]
@@ -600,7 +647,7 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap):
     ws.set_row(0, 22)
     for c in range(SNKOL):
         P.tulis(ws, 0, c, SFORMAT["H"][c], f1[c])
-    r, n_k, jml = 1, 0, {"dct": 0, "oase": 0, "buang": 0}
+    r, n_k, jml = 1, 0, {"dct": 0, "oase": 0, "buang": 0, "status": 0}
     for v in baris_rekap:
         if (v[30] or 0) < BATAS_MENIT:
             continue
@@ -625,6 +672,14 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap):
         x[11] = k["k2"] if "k1" in k else NA
         # DURASI: dari jam asli OASE (dengan detik) kalau ada; kalau tidak, K2 - K1
         x[12] = k["dur"].total_seconds() / 86400 if "dur" in k else f"=L{n}-J{n}"
+        x[14] = _problem(k)
+        if potongan is not None:   # file Potongan Downtime diupload -> hitung ulang STATUS
+            ada = x[14] and "k1" in k and (wsid, x[14].upper(), k["k1"], k["k2"]) in potongan
+            k["status"] = wsid if ada else "SANGGAH"
+            if (wsid, hari) not in kmap:
+                kmap[(wsid, hari)] = k
+        x[13] = k.get("status")
+        jml["status"] += x[13] is not None
         x[15] = k.get("dct", "-")
         x[16] = k.get("oase", "-")
         n_k += "k1" in k; jml["dct"] += "dct" in k; jml["oase"] += "oase" in k
@@ -636,7 +691,7 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap):
     # supaya tidak hilang saat file OASE / RepOverTicket diupload terpisah
     wd = P.wb.add_worksheet(SHEET_DATA)
     wd.hide()
-    for c, h in enumerate(["WSID", "HARI", "K1", "K2", "DCT", "OASE", "DURASI"]):
+    for c, h in enumerate(["WSID", "HARI", "K1", "K2", "DCT", "OASE", "DURASI", "STATUS"]):
         wd.write(0, c, h)
     fdt = P.wb.add_format({"num_format": "yyyy-mm-dd hh:mm"})
     i = 1
@@ -648,6 +703,7 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap):
         if "dct" in e: wd.write_string(i, 4, str(e["dct"]))
         if "oase" in e: wd.write_string(i, 5, str(e["oase"]))
         if "dur" in e: wd.write_number(i, 6, e["dur"].total_seconds() / 86400)
+        if "status" in e: wd.write_string(i, 7, str(e["status"]))
         i += 1
     return r - 1, n_k, jml
 
@@ -659,7 +715,7 @@ def proses(p):
     semua.sort(key=lambda v: (_hari(v), 0 if v[0] == "ATM" else 1))
     P = _Penulis()
     _tulis_rekap_xw(P, semua)
-    n_sang, n_k, jml = _tulis_sanggahan_xw(P, semua, p["kmap"])
+    n_sang, n_k, jml = _tulis_sanggahan_xw(P, semua, p["kmap"], p.get("potongan"))
     data_xlsx = P.simpan()
     hari = sorted({_hari(v) for v in semua})
     if bulan:
@@ -668,7 +724,7 @@ def proses(p):
                 else f"REKAP DT Harian {a:%d-%m-%Y} sd {b:%d-%m-%Y}.xlsx")
     else:
         nama = "REKAP DT Harian.xlsx"
-    info = {"hari": hari, "baru": sorted(baru), "mesin": len(semua), "durasi>=60": n_sang, "k_ketemu": n_k, "dct": jml["dct"], "oase": jml["oase"], "buang": jml["buang"],
+    info = {"hari": hari, "baru": sorted(baru), "mesin": len(semua), "durasi>=60": n_sang, "k_ketemu": n_k, "dct": jml["dct"], "oase": jml["oase"], "buang": jml["buang"], "status": jml["status"], "potongan": p.get("potongan") is not None,
             "diganti": p["dobel_rekap"]}
     return nama, data_xlsx, info
 
@@ -822,6 +878,9 @@ def _jenis_file(fb):
         if nama2 & {"atm", "atm total"} and nama2 & {"ats", "ats total"}:
             return "dt"
         for ws in wb.worksheets[:3]:
+            if any(r and _header_potongan(r) for r in ws.iter_rows(max_row=10, values_only=True)):
+                return "potongan"
+        for ws in wb.worksheets[:3]:
             if _cari_header_oase(ws)[0]:
                 return "oase"
         if _header_tiket([list(r) for r in wb.worksheets[0].iter_rows(max_row=10, values_only=True)]):
@@ -944,8 +1003,8 @@ def jalankan():
             print(f"File yang dilewati tetap di folder INPUT: {', '.join(sisa)}")
 
     per_bulan = {}   # (tahun, bulan) -> list bytes
-    oase, tiket = {}, {}
-    asal_oase, asal_tiket = {}, {}   # nama file -> set (tahun, bulan)
+    oase, tiket, potongan = {}, {}, None
+    asal_oase, asal_tiket, asal_pot = {}, {}, {}   # nama file -> set (tahun, bulan)
     for nama_file, isi in up.items():
         try:
             if isi[:2] != b"PK":
@@ -968,6 +1027,18 @@ def jalankan():
             if hr:
                 print(f"  {sum(v[0] is not None for v in o.values())} WSID-tanggal dengan COM-ATM DOWN, tanggal {hr[0]:%d-%m-%Y} s.d. {hr[-1]:%d-%m-%Y}")
             continue
+        if j == "potongan":
+            print(f"Potongan Downtime: {nama_file}")
+            try:
+                pt = baca_potongan(isi)
+            except Exception as e:
+                lewati(nama_file, f"terbaca sebagai Potongan Downtime tapi isinya tidak cocok ({e})"); continue
+            if not pt:
+                lewati(nama_file, "terbaca sebagai Potongan Downtime tapi tidak ada data yang bisa dipakai"); continue
+            potongan = (potongan or set()) | pt
+            asal_pot[nama_file] = {(x[2].year, x[2].month) for x in pt}
+            print(f"  {len(pt)} baris potongan")
+            continue
         if j == "tiket":
             print(f"RepOverTicket    : {nama_file}")
             try:
@@ -988,7 +1059,8 @@ def jalankan():
         if j != "dt":
             lewati(nama_file, "format tidak cocok. DT Harian harus punya sheet 'atm' dan 'ats'; "
                               "OASE harus punya kolom WSID, Start Time, End Time; "
-                              "RepOverTicket harus punya kolom Problem dan Time Problem"); continue
+                              "RepOverTicket harus punya kolom Problem dan Time Problem; "
+                              "Potongan Downtime harus punya kolom WSID, PROBLEM, DATE START, DATE END"); continue
         try:
             tgl = _tanggal(openpyxl.load_workbook(io.BytesIO(isi), read_only=True))
             baca_dt_harian(isi)
@@ -998,11 +1070,12 @@ def jalankan():
         per_bulan.setdefault((tgl.year, tgl.month), []).append(isi)
         print(f"DT Harian tgl {tgl:%d-%m-%Y} : {nama_file}")
     # bulan yang hanya ada di OASE: perbarui K1/K2 rekap yang sudah ada di Drive
-    for th, bl in sorted({(t.year, t.month) for _, t in list(oase) + list(tiket)}):
+    bulan_pot = {b for v in asal_pot.values() for b in v}
+    for th, bl in sorted({(t.year, t.month) for _, t in list(oase) + list(tiket)} | bulan_pot):
         if (th, bl) not in per_bulan and os.path.exists(
                 os.path.join(FOLDER_DRIVE, nama_file_bulan(datetime.date(th, bl, 1)))):
             per_bulan[(th, bl)] = []
-    for asal in (asal_oase, asal_tiket):
+    for asal in (asal_oase, asal_tiket, asal_pot):
         for f, bln in asal.items():
             if bln & set(per_bulan):
                 dipakai.append(f)
@@ -1034,7 +1107,7 @@ def jalankan():
         try:
             if not dts and not lama:
                 continue
-            p = siapkan(lama, dts, oase, (th, bl), tiket)
+            p = siapkan(lama, dts, oase, (th, bl), tiket, potongan)
         except Exception as e:
             print(f"GAGAL membaca: {e}"); return
         tugas.append((path, p))
@@ -1067,7 +1140,11 @@ def jalankan():
                   f"{info['buang']} mesin tidak masuk karena DCT & OASE kosong), "
                   f"K1/K2 ketemu di OASE: {info['k_ketemu']}, #N/A: {info['durasi>=60'] - info['k_ketemu']}")
             print(f"  Kategori DCT terisi: {info['dct']}  |  Kategori OASE terisi: {info['oase']}")
-            if not oase or not tiket:
+            if info["potongan"]:
+                print(f"  STATUS dihitung dari Potongan Downtime: {info['status']} mesin")
+            elif not info["status"]:
+                print("  STATUS masih kosong: upload file Potongan Downtime (biasanya akhir bulan) untuk mengisinya.")
+            if info["baru"] and (not oase or not tiket):
                 kurang = " & ".join(x for x, ada in (("OASE", oase), ("RepOverTicket", tiket)) if not ada)
                 print(f"  (File {kurang} tidak diupload: sheet SANGGAHAN untuk tanggal baru belum lengkap, "
                       f"karena mesin hanya masuk kalau ada DCT atau Comment OASE. Upload kapan saja untuk melengkapinya.)")
