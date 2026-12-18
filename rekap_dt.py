@@ -331,6 +331,28 @@ def baca_potongan(file_bytes):
     wb.close()
     return hasil
 
+def _dct_tampil(k):
+    """Kategori DCT seperti di rekap manual: 1 tiket saja, PADAM diseragamkan,
+    kalau tidak ada tiket diisi dari Comment OASE."""
+    if k.get("dct"):
+        bagian = []
+        for x in str(k["dct"]).split(" / "):
+            x = " ".join(x.split())
+            if "PADAM" in x.upper():
+                x = "PADAM LISTRIK"
+            if x and x not in bagian:
+                bagian.append(x)
+        lain = [x for x in bagian if x.upper() not in ("PM", "PADAM LISTRIK")]
+        return (lain or bagian or ["-"])[0]
+    t = str(k.get("oase") or "").lower()
+    if "gamas" in t:
+        return "GAMAS"
+    if "korslet" in t or "konslet" in t:
+        return "KONSLETING LISTRIK GEDUNG"
+    if "padam" in t or "listrik" in t:
+        return "PADAM LISTRIK"
+    return "-"
+
 def _problem(k):
     """Kolom Problem dari keterangan DCT (kalau DCT kosong: dari Comment OASE)."""
     t = str(k.get("dct") or k.get("oase") or "").upper()
@@ -399,7 +421,7 @@ def baca_tiket(file_bytes):
     out = {}
     for k, lst in data.items():
         uniq = []
-        for _, p in sorted(lst):
+        for _, p in lst:          # urutan sesuai baris di file tiket
             if p not in uniq:
                 uniq.append(p)
         out[k] = " / ".join(uniq)
@@ -482,7 +504,7 @@ def _tulis_sanggahan(ws, baris_rekap, kmap):
         x[10] = hari
         x[11] = k2
         x[12] = f"=L{r}-J{r}"  # DURASI = K2 - K1
-        x[15] = k.get("dct", "-")    # Kategori DCT  (RepOverTicket kolom I Problem)
+        x[15] = _dct_tampil(k)    # Kategori DCT  (RepOverTicket kolom I Problem)
         x[16] = k.get("oase", "-")   # Kategori OASE (OASE kolom U Comment)
         ws._jml["dct"] += "dct" in k; ws._jml["oase"] += "oase" in k
         ws.append([_cell(ws, x[c], SG3[c]) for c in range(SNKOL)])
@@ -680,7 +702,7 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None):
                 kmap[(wsid, hari)] = k
         x[13] = k.get("status")
         jml["status"] += x[13] is not None
-        x[15] = k.get("dct", "-")
+        x[15] = _dct_tampil(k)
         x[16] = k.get("oase", "-")
         n_k += "k1" in k; jml["dct"] += "dct" in k; jml["oase"] += "oase" in k
         for c in range(SNKOL):
