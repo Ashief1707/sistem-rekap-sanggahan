@@ -329,11 +329,27 @@ def baca_tiket(file_bytes):
 def _serial(v):
     return datetime.datetime(1899, 12, 30) + datetime.timedelta(days=float(v))
 
+SHEET_DATA = "_DATA"
+
 def _k_lama(file_bytes):
     """Isi yang sudah tersimpan di sheet SANGGAHAN rekap sebelumnya:
     {(WSID, hari): {"k1","k2","dct","oase"}}."""
     wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True)
     hasil = {}
+    if SHEET_DATA in wb.sheetnames:
+        for r in wb[SHEET_DATA].iter_rows(min_row=2, max_col=6, values_only=True):
+            r = list(r) + [None] * (6 - len(r))
+            if r[0] is None or r[1] is None:
+                continue
+            e = {}
+            if isinstance(r[2], datetime.datetime) and isinstance(r[3], datetime.datetime):
+                e["k1"], e["k2"] = r[2], r[3]
+            if _ada_isi(r[4]): e["dct"] = r[4]
+            if _ada_isi(r[5]): e["oase"] = r[5]
+            if e:
+                hasil[(str(r[0]).strip(), int(r[1]))] = e
+        wb.close()
+        return hasil
     if "SANGGAHAN" in wb.sheetnames:
         for r in wb["SANGGAHAN"].iter_rows(min_row=2, max_col=17, values_only=True):
             r = list(r) + [None] * (17 - len(r))
@@ -545,12 +561,16 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap):
     ws.set_row(0, 22)
     for c in range(SNKOL):
         P.tulis(ws, 0, c, SFORMAT["H"][c], f1[c])
-    r, n_k, jml = 1, 0, {"dct": 0, "oase": 0}
+    r, n_k, jml = 1, 0, {"dct": 0, "oase": 0, "buang": 0}
     for v in baris_rekap:
         if (v[30] or 0) < BATAS_MENIT:
             continue
         wsid, hari = str(v[5]), _hari(v)
         k = kmap.get((wsid, hari), {})
+        if "dct" not in k and "oase" not in k:
+            # filter: Comment OASE "-"/tidak ada DAN Problem DCT tidak ada -> tidak masuk SANGGAHAN
+            jml["buang"] += 1
+            continue
         n = r + 1
         x = [None] * SNKOL
         x[0] = f'=CONCATENATE(B{n}," ",I{n})'
@@ -572,6 +592,22 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap):
             P.tulis(ws, r, c, x[c], f3[c])
         r += 1
     ws.autofilter(0, 0, max(r - 1, 0), SNKOL - 1)
+    # sheet tersembunyi: simpan semua K1/K2/DCT/OASE (termasuk mesin yang tidak lolos filter)
+    # supaya tidak hilang saat file OASE / RepOverTicket diupload terpisah
+    wd = P.wb.add_worksheet(SHEET_DATA)
+    wd.hide()
+    for c, h in enumerate(["WSID", "HARI", "K1", "K2", "DCT", "OASE"]):
+        wd.write(0, c, h)
+    fdt = P.wb.add_format({"num_format": "yyyy-mm-dd hh:mm"})
+    i = 1
+    for (w, h), e in sorted(kmap.items(), key=lambda x: (x[0][1], x[0][0])):
+        wd.write(i, 0, w); wd.write(i, 1, h)
+        if "k1" in e:
+            wd.write_datetime(i, 2, e["k1"], fdt)
+            wd.write_datetime(i, 3, e["k2"], fdt)
+        if "dct" in e: wd.write_string(i, 4, str(e["dct"]))
+        if "oase" in e: wd.write_string(i, 5, str(e["oase"]))
+        i += 1
     return r - 1, n_k, jml
 
 def proses(p):
@@ -591,7 +627,7 @@ def proses(p):
                 else f"REKAP DT Harian {a:%d-%m-%Y} sd {b:%d-%m-%Y}.xlsx")
     else:
         nama = "REKAP DT Harian.xlsx"
-    info = {"hari": hari, "baru": sorted(baru), "mesin": len(semua), "durasi>=60": n_sang, "k_ketemu": n_k, "dct": jml["dct"], "oase": jml["oase"],
+    info = {"hari": hari, "baru": sorted(baru), "mesin": len(semua), "durasi>=60": n_sang, "k_ketemu": n_k, "dct": jml["dct"], "oase": jml["oase"], "buang": jml["buang"],
             "diganti": p["dobel_rekap"]}
     return nama, data_xlsx, info
 
@@ -985,13 +1021,14 @@ def jalankan():
             if info["diganti"]:
                 print(f"  Diganti data baru: {', '.join(map(str, info['diganti']))}")
             print(f"  Total baris      : {info['mesin']}")
-            print(f"  Sheet SANGGAHAN  : {info['durasi>=60']} mesin (>= 60 menit), "
+            print(f"  Sheet SANGGAHAN  : {info['durasi>=60']} mesin (>= 60 menit, ada DCT atau Comment OASE; "
+                  f"{info['buang']} mesin tidak masuk karena DCT & OASE kosong), "
                   f"K1/K2 ketemu di OASE: {info['k_ketemu']}, #N/A: {info['durasi>=60'] - info['k_ketemu']}")
             print(f"  Kategori DCT terisi: {info['dct']}  |  Kategori OASE terisi: {info['oase']}")
             if not oase or not tiket:
                 kurang = " & ".join(x for x, ada in (("OASE", oase), ("RepOverTicket", tiket)) if not ada)
-                print(f"  (File {kurang} tidak diupload: kolomnya untuk tanggal baru masih #N/A / '-'. "
-                      f"Upload kapan saja untuk mengisinya.)")
+                print(f"  (File {kurang} tidak diupload: sheet SANGGAHAN untuk tanggal baru belum lengkap, "
+                      f"karena mesin hanya masuk kalau ada DCT atau Comment OASE. Upload kapan saja untuk melengkapinya.)")
             _tombol_file(path)
 
     if not pesan:
