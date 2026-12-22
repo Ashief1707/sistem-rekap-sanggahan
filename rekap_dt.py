@@ -1,5 +1,5 @@
 # ===== Konverter Laporan DT Harian -> REKAP DT =====
-import io, re, datetime
+import io, re, datetime, bisect
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter as COL
@@ -238,8 +238,26 @@ def _cari_header_oase(ws):
             return i + 1, {n: k for k, n in enumerate(nama) if n}
     return None, None
 
+EVENT_SPV = "SPV-MODE"                       # awalan event "SPV-MODE SWITCH MOVE TO SPV"
+EVENT_POWERUP = "Atm s sent a Power Up message"
+
+def _lolos_kriteria(st, et, spv, pu):
+    """Kriteria BCA untuk insiden COM mati listrik yang BISA dipotong:
+    1. durasi > 15 menit
+    2. tidak ada SPV Mode dalam 30 menit sebelum insiden mulai
+    3. ada Power Up paling jauh 1 menit dari jam selesai insiden"""
+    if (et - st).total_seconds() <= 15 * 60:
+        return False
+    i = bisect.bisect_left(spv, st - datetime.timedelta(minutes=30))
+    if i < len(spv) and spv[i] <= st:
+        return False
+    i = bisect.bisect_left(pu, et - datetime.timedelta(minutes=1))
+    return i < len(pu) and pu[i] <= et + datetime.timedelta(minutes=1)
+
 def baca_oase(file_bytes):
-    """Hasil: {(WSID, tanggal): (start, end, comment, event)} -> kejadian COM-ATM pertama (paling awal) yang Comment-nya terisi, per hari."""
+    """Hasil: {(WSID, tanggal): (insiden, comment)}
+    insiden = daftar (start, end) kejadian COM-ATM HAS BEEN MARKED DOWN yang lolos 3 kriteria BCA
+    (lihat _lolos_kriteria), urut jam mulai. comment = untuk Kategori OASE."""
     wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True)
     ws = None
     for s in wb.worksheets:
@@ -250,39 +268,48 @@ def baca_oase(file_bytes):
         raise ValueError("Kolom WSID / Start Time / End Time tidak ditemukan di file OASE")
     iw, ist, iet = kol["WSID"], kol["Start Time"], kol["End Time"]
     iev, icm = kol.get("Event Code Description"), kol.get("Comment")
-    hasil, komen_lain = {}, {}
+    ino = kol.get("Incident Number")
+    com, spv, pu, sudah = [], {}, {}, set()
+    komen_com, komen_lain = {}, {}
     for r in ws.iter_rows(min_row=baris + 1, values_only=True):
         if r[iw] is None:
             continue
-        if iev is not None and str(r[iev]).strip() != EVENT_OASE:
-            # simpan comment event lain sebagai cadangan Kategori OASE
-            cm = r[icm] if icm is not None else None
-            st0 = _ke_waktu(r[ist])
-            if st0 and _ada_isi(cm):
-                komen_lain.setdefault((str(r[iw]).strip(), st0.date()), cm)
-            continue
+        if ino is not None and r[ino] is not None:      # insiden yang sama jangan dihitung dua kali
+            if r[ino] in sudah:
+                continue
+            sudah.add(r[ino])
+        w = str(r[iw]).strip()
+        ev = str(r[iev]).strip() if iev is not None else EVENT_OASE
         st, et = _ke_waktu(r[ist]), _ke_waktu(r[iet])
-        if st is None or et is None:
-            continue
         cm = r[icm] if icm is not None else None
-        if icm is not None and not _ada_isi(cm):
-            # kejadian COM-ATM tanpa Comment tidak dipakai untuk K1/K2 (sama seperti rekap manual)
+        if st is None:
             continue
-        # jam asli (dengan detik) disimpan; FLOOR ke menit dilakukan saat ditulis ke K1/K2
-        key = (str(r[iw]).strip(), st.date())
-        lama = hasil.get(key)
-        if lama is None or st < lama[0]:   # kejadian pertama (Start Time paling awal) yang ada Comment-nya
-            hasil[key] = (st, et, r[icm] if icm is not None else None, EVENT_OASE)
+        if ev == EVENT_OASE:
+            if et is None:
+                continue
+            com.append((w, st, et))
+            if _ada_isi(cm):    # Kategori OASE: comment kejadian COM pertama yang terisi
+                key = (w, st.date())
+                if key not in komen_com or st < komen_com[key][0]:
+                    komen_com[key] = (st, cm)
+        else:
+            if ev.startswith(EVENT_SPV):
+                spv.setdefault(w, []).append(st)
+            elif ev == EVENT_POWERUP:
+                pu.setdefault(w, []).append(st)
+            if _ada_isi(cm):
+                komen_lain.setdefault((w, st.date()), cm)
     wb.close()
-    # Kategori OASE: comment kejadian pertama; kalau kosong/"-", pakai comment lain di hari yang sama
+    for d in (spv, pu):
+        for v in d.values():
+            v.sort()
     out = {}
-    for key, (st, et, cm, ev) in hasil.items():
-        if not _ada_isi(cm):
-            cm = komen_lain.get(key)
-        out[key] = (st, et, cm, ev)
-    for key, cm in komen_lain.items():
-        if key not in out:
-            out[key] = (None, None, cm, None)   # tidak ada COM-ATM DOWN, tapi ada comment
+    for w, st, et in sorted(com, key=lambda x: x[1]):
+        if _lolos_kriteria(st, et, spv.get(w, []), pu.get(w, [])):
+            out.setdefault((w, st.date()), ([], None))[0].append((st, et))
+    for key in set(komen_com) | set(komen_lain):
+        cm = komen_com[key][1] if key in komen_com else komen_lain[key]
+        out[key] = (out.get(key, ([], None))[0], cm)
     return out
 
 def _ada_isi(v):
@@ -432,14 +459,27 @@ def _serial(v):
 
 SHEET_DATA = "_DATA"
 
+_FMT_INS = "%Y-%m-%d %H:%M:%S"
+
+def _tulis_insiden(inc):
+    return ";".join(f"{a.strftime(_FMT_INS)}|{b.strftime(_FMT_INS)}" for a, b in inc)
+
+def _baca_insiden(t):
+    out = []
+    for x in str(t).split(";"):
+        if "|" in x:
+            a, b = x.split("|")
+            out.append((datetime.datetime.strptime(a, _FMT_INS), datetime.datetime.strptime(b, _FMT_INS)))
+    return out
+
 def _k_lama(file_bytes):
     """Isi yang sudah tersimpan di sheet SANGGAHAN rekap sebelumnya:
     {(WSID, hari): {"k1","k2","dct","oase"}}."""
     wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True)
     hasil = {}
     if SHEET_DATA in wb.sheetnames:
-        for r in wb[SHEET_DATA].iter_rows(min_row=2, max_col=8, values_only=True):
-            r = list(r) + [None] * (8 - len(r))
+        for r in wb[SHEET_DATA].iter_rows(min_row=2, max_col=9, values_only=True):
+            r = list(r) + [None] * (9 - len(r))
             if r[0] is None or r[1] is None:
                 continue
             e = {}
@@ -450,6 +490,11 @@ def _k_lama(file_bytes):
             if _ada_isi(r[4]): e["dct"] = r[4]
             if _ada_isi(r[5]): e["oase"] = r[5]
             if _ada_isi(r[7]): e["status"] = str(r[7])
+            if _ada_isi(r[8]):
+                e["inc"] = _baca_insiden(r[8])
+            elif "k1" in e:   # file lama: satu insiden di K1/K2
+                e["inc"] = [(e["k1"], e["k1"] + e.get("dur", e["k2"] - e["k1"]))]
+            e.pop("k1", None); e.pop("k2", None); e.pop("dur", None)
             if e:
                 hasil[(str(r[0]).strip(), int(r[1]))] = e
         wb.close()
@@ -465,7 +510,7 @@ def _k_lama(file_bytes):
                 continue
             e = {}
             if isinstance(r[9], datetime.datetime) and isinstance(r[11], datetime.datetime):
-                e["k1"], e["k2"] = r[9], r[11]
+                e["inc"] = [(r[9], r[11])]
             if _ada_isi(r[15]):
                 e["dct"] = r[15]
             if _ada_isi(r[16]):
@@ -474,43 +519,6 @@ def _k_lama(file_bytes):
                 hasil[key] = e
     wb.close()
     return hasil
-
-def _tulis_sanggahan(ws, baris_rekap, kmap):
-    for c, w in SFORMAT["W"].items():
-        ws.column_dimensions[COL(c)].width = w
-    for c in SFORMAT["HID"]:
-        ws.column_dimensions[COL(c)].hidden = True
-    ws.freeze_panes = "C2"
-    ws.append([_cell(ws, SFORMAT["H"][c], SG1[c]) for c in range(SNKOL)])
-    r, ketemu = 2, 0
-    ws._jml = {"dct": 0, "oase": 0}
-    for v in baris_rekap:
-        if (v[30] or 0) < BATAS_MENIT:
-            continue
-        wsid, hari = str(v[5]), _hari(v)
-        k = kmap.get((wsid, hari), {})
-        k1, k2 = (k["k1"], k["k2"]) if "k1" in k else (NA, NA)
-        ketemu += "k1" in k
-        x = [None] * SNKOL
-        x[0] = f'=CONCATENATE(B{r}," ",I{r})'
-        x[1] = wsid
-        x[2] = f"{wsid} {hari}"
-        x[3] = f'=CONCATENATE(B{r}," ",I{r}," ",R{r})'
-        x[4] = v[8]            # Lokasi
-        x[5] = v[11]           # DESKCP
-        x[7] = f"{v[13] or ''} {v[14] or ''}".strip()   # Jam Opr = HARI + JAM
-        x[8] = hari
-        x[9] = k1
-        x[10] = hari
-        x[11] = k2
-        x[12] = f"=L{r}-J{r}"  # DURASI = K2 - K1
-        x[15] = _dct_tampil(k)    # Kategori DCT  (RepOverTicket kolom I Problem)
-        x[16] = k.get("oase", "-")   # Kategori OASE (OASE kolom U Comment)
-        ws._jml["dct"] += "dct" in k; ws._jml["oase"] += "oase" in k
-        ws.append([_cell(ws, x[c], SG3[c]) for c in range(SNKOL)])
-        r += 1
-    ws.auto_filter.ref = f"A1:{COL(SNKOL)}{max(r - 1, 1)}"
-    return r - 2, ketemu
 
 def siapkan(rekap_lama=None, dt_harian=(), oase=None, th_bl=None, tiket=None, potongan=None):
     """Baca semua file & cari tanggal dobel. Belum membuat rekap."""
@@ -530,14 +538,12 @@ def siapkan(rekap_lama=None, dt_harian=(), oase=None, th_bl=None, tiket=None, po
         hari_oase = {t.day for _, t in oase if cocok(t)}
         for key, e in kmap.items():
             if key[1] in hari_oase:
-                e.pop("k1", None); e.pop("k2", None); e.pop("dur", None); e.pop("oase", None)
-        for (w, tgl), (st, et, cm, _) in oase.items():
+                e.pop("inc", None); e.pop("oase", None); e.pop("status", None)
+        for (w, tgl), (inc, cm) in oase.items():
             if cocok(tgl):
                 e = kmap.setdefault((w, tgl.day), {})
-                if st is not None:
-                    fl = lambda t: t.replace(second=0, microsecond=0)   # FLOOR ke menit (detik = 0)
-                    e["k1"], e["k2"] = fl(st), fl(et)
-                    e["dur"] = et - st      # DURASI dari jam asli (dengan detik), sama seperti manual
+                if inc:
+                    e["inc"] = list(inc)   # jam asli (dengan detik); FLOOR ke menit saat ditulis ke K1/K2
                 if _ada_isi(cm):
                     e["oase"] = str(cm).strip()
     if tiket:  # RepOverTicket baru menimpa Kategori DCT untuk tanggal yang ada di file tiket
@@ -659,6 +665,25 @@ def _tulis_rekap_xw(P, baris):
         r += 1
     ws.autofilter(1, 0, max(r - 1, 1), NKOL - 1)
 
+def _dalam_jam_opr(inc, jam):
+    """Buang insiden yang seluruhnya di luar jam operasional (tidak menambah downtime).
+    jam contoh: "(07:00 - 22:00)". 24 jam / tidak terbaca / lewat tengah malam -> tidak difilter."""
+    m = re.search(r"(\d\d):(\d\d)\s*-\s*(\d\d):(\d\d)", str(jam or ""))
+    if not m:
+        return list(inc)
+    h1, m1, h2, m2 = map(int, m.groups())
+    buka, tutup = datetime.timedelta(hours=h1, minutes=m1), datetime.timedelta(hours=h2, minutes=m2)
+    if tutup <= buka or (buka == datetime.timedelta(0) and tutup >= datetime.timedelta(hours=23, minutes=59)):
+        return list(inc)
+    out = []
+    for a, b in inc:
+        d = datetime.datetime.combine(a.date(), datetime.time())
+        while d <= b:
+            if a < d + tutup and b > d + buka:
+                out.append((a, b)); break
+            d += datetime.timedelta(days=1)
+    return out
+
 def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None):
     ws = P.wb.add_worksheet("SANGGAHAN")
     f1 = [P.fmt(s) for s in SFORMAT["S1"]]
@@ -670,6 +695,7 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None):
     for c in range(SNKOL):
         P.tulis(ws, 0, c, SFORMAT["H"][c], f1[c])
     r, n_k, jml = 1, 0, {"dct": 0, "oase": 0, "buang": 0, "status": 0}
+    pot_wsid = None
     for v in baris_rekap:
         if (v[30] or 0) < BATAS_MENIT:
             continue
@@ -679,52 +705,64 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None):
             # filter: Problem DCT tidak ada DAN Comment OASE "-"/tidak ada/hanya follow up -> tidak masuk SANGGAHAN
             jml["buang"] += 1
             continue
-        n = r + 1
-        x = [None] * SNKOL
-        x[0] = f'=CONCATENATE(B{n}," ",I{n})'
-        x[1] = wsid
-        x[2] = f"{wsid} {hari}"
-        x[3] = f'=CONCATENATE(B{n}," ",I{n}," ",R{n})'
-        x[4] = v[8]
-        x[5] = v[11]
-        x[7] = f"{v[13] or ''} {v[14] or ''}".strip()
-        x[8] = hari
-        x[9] = k["k1"] if "k1" in k else NA
-        x[10] = hari
-        x[11] = k["k2"] if "k1" in k else NA
-        # DURASI: dari jam asli OASE (dengan detik) kalau ada; kalau tidak, K2 - K1
-        x[12] = k["dur"].total_seconds() / 86400 if "dur" in k else f"=L{n}-J{n}"
-        x[14] = _problem(k)
+        inc = _dalam_jam_opr(k.get("inc", []), v[14])
+        prob = _problem(k)
         if potongan is not None:   # file Potongan Downtime diupload -> hitung ulang STATUS
-            ada = x[14] and "k1" in k and (wsid, x[14].upper(), k["k1"], k["k2"]) in potongan
-            k["status"] = wsid if ada else "SANGGAH"
+            pot_wsid = {(x[0], x[2], x[3]) for x in potongan} if pot_wsid is None else pot_wsid
+            fl = lambda t: t.replace(second=0, microsecond=0)
+            st_list = [wsid if (wsid, fl(a), fl(b)) in pot_wsid else "SANGGAH" for a, b in inc] or ["SANGGAH"]
+            k["status"] = ";".join(st_list)
             if (wsid, hari) not in kmap:
                 kmap[(wsid, hari)] = k
-        x[13] = k.get("status")
-        jml["status"] += x[13] is not None
-        x[15] = _dct_tampil(k)
-        x[16] = k.get("oase", "-")
-        n_k += "k1" in k; jml["dct"] += "dct" in k; jml["oase"] += "oase" in k
-        for c in range(SNKOL):
-            P.tulis(ws, r, c, x[c], f3[c])
-        r += 1
+        st_list = str(k["status"]).split(";") if k.get("status") else []
+        n_k += bool(inc); jml["dct"] += "dct" in k; jml["oase"] += "oase" in k
+        # satu baris per insiden yang bisa dipotong; tidak ada insiden -> satu baris K1/K2 #N/A
+        for j, ins in enumerate(inc or [None]):
+            n = r + 1
+            x = [None] * SNKOL
+            x[0] = f'=CONCATENATE(B{n}," ",I{n})'
+            x[1] = wsid
+            x[2] = f"{wsid} {hari}"
+            x[3] = f'=CONCATENATE(B{n}," ",I{n}," ",R{n})'
+            x[4] = v[8]
+            x[5] = v[11]
+            x[7] = f"{v[13] or ''} {v[14] or ''}".strip()
+            x[8] = hari
+            x[10] = hari
+            if ins:
+                x[9] = ins[0].replace(second=0, microsecond=0)    # K1 (FLOOR ke menit)
+                x[11] = ins[1].replace(second=0, microsecond=0)   # K2
+                x[12] = (ins[1] - ins[0]).total_seconds() / 86400  # DURASI dari jam asli (dengan detik)
+            else:
+                x[9] = x[11] = NA
+                x[12] = f"=L{n}-J{n}"
+            x[14] = prob
+            x[13] = st_list[j] if j < len(st_list) else None
+            jml["status"] += x[13] is not None
+            x[15] = _dct_tampil(k)
+            x[16] = k.get("oase", "-")
+            for c in range(SNKOL):
+                P.tulis(ws, r, c, x[c], f3[c])
+            r += 1
     ws.autofilter(0, 0, max(r - 1, 0), SNKOL - 1)
     # sheet tersembunyi: simpan semua K1/K2/DCT/OASE (termasuk mesin yang tidak lolos filter)
     # supaya tidak hilang saat file OASE / RepOverTicket diupload terpisah
     wd = P.wb.add_worksheet(SHEET_DATA)
     wd.hide()
-    for c, h in enumerate(["WSID", "HARI", "K1", "K2", "DCT", "OASE", "DURASI", "STATUS"]):
+    for c, h in enumerate(["WSID", "HARI", "K1", "K2", "DCT", "OASE", "DURASI", "STATUS", "INSIDEN"]):
         wd.write(0, c, h)
     fdt = P.wb.add_format({"num_format": "yyyy-mm-dd hh:mm"})
     i = 1
     for (w, h), e in sorted(kmap.items(), key=lambda x: (x[0][1], x[0][0])):
         wd.write(i, 0, w); wd.write(i, 1, h)
-        if "k1" in e:
-            wd.write_datetime(i, 2, e["k1"], fdt)
-            wd.write_datetime(i, 3, e["k2"], fdt)
+        if e.get("inc"):
+            a, b = e["inc"][0]
+            wd.write_datetime(i, 2, a.replace(second=0, microsecond=0), fdt)
+            wd.write_datetime(i, 3, b.replace(second=0, microsecond=0), fdt)
+            wd.write_number(i, 6, (b - a).total_seconds() / 86400)
+            wd.write_string(i, 8, _tulis_insiden(e["inc"]))
         if "dct" in e: wd.write_string(i, 4, str(e["dct"]))
         if "oase" in e: wd.write_string(i, 5, str(e["oase"]))
-        if "dur" in e: wd.write_number(i, 6, e["dur"].total_seconds() / 86400)
         if "status" in e: wd.write_string(i, 7, str(e["status"]))
         i += 1
     return r - 1, n_k, jml
