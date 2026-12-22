@@ -1007,6 +1007,8 @@ BULAN_ID = ["", "Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli",
             "Agustus", "September", "Oktober", "November", "Desember"]
 FOLDER_DRIVE = "/content/drive/MyDrive/Rekap Sanggahan"
 SUBFOLDER_INPUT = "INPUT"
+LABEL_JENIS = {"dt": "harian", "oase": "harian", "tiket": "harian",
+               "potongan": "bulanan - 1x di akhir bulan, untuk STATUS", "rekap": "file rekap"}
 SUBFOLDER_SELESAI = "SUDAH DIPROSES"
 EKSTENSI_INPUT = (".xlsx", ".xls", ".csv", ".xlsm")
 
@@ -1060,10 +1062,17 @@ def jalankan():
         for f in file_input:
             with open(os.path.join(folder_in, f), "rb") as fh:
                 up[f] = fh.read()
-            print(f"  - {f}")
+            try:
+                label = LABEL_JENIS.get(_jenis_file(up[f]), "format tidak dikenali")
+            except Exception:
+                label = "format tidak dikenali"
+            print(f"  - {f}  [{label}]")
         print()
     else:
-        print("Upload file Laporan DT Harian + OASE + RepOverTicket lewat tombol di bawah.")
+        print("File yang diupload:")
+        print("  - HARIAN (tiap hari)       : Laporan DT Harian, OASE, RepOverTicket")
+        print("  - BULANAN (1x, akhir bulan): Potongan Downtime dari BCA, untuk mengisi kolom STATUS")
+        print("Upload lewat tombol di bawah.")
         print(f"Kalau file besar: taruh file di Google Drive folder Rekap Sanggahan/{SUBFOLDER_INPUT},")
         print("lalu jalankan kode lagi tanpa upload.")
         print("Hanya mau download rekap? Klik Cancel upload.\n")
