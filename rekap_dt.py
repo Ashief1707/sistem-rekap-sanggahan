@@ -394,8 +394,9 @@ def cek_dct_master(dct, master):
         i = j
     if "Ya" in hasil:
         return "Ya", belum, kosong
-    if belum or None in hasil:
+    if belum:                    # ketikan belum ada di master -> perlu dicek
         return "BELUM ADA", belum, kosong
+    # "Bisa disanggah" kosong diperlakukan sama dengan Tidak (yang diambil hanya Ya)
     return "Tidak", belum, kosong
 
 # ---------- Potongan Downtime (STATUS) ----------
@@ -810,7 +811,7 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None, master=None):
                 if not inc:
                     jml["buang_master"] += 1
                     continue
-                cek = "CEK: problem DCT 'Tidak' di master, tapi ada insiden COM yang lolos kriteria BCA"
+                cek = "CEK: problem DCT bukan 'Ya' di master, tapi ada insiden COM yang lolos kriteria BCA"
             elif hasil == "BELUM ADA":
                 cek = "; ".join(x for x in (
                     "CEK: belum ada di master: " + ", ".join(belum) if belum else "",
@@ -1338,7 +1339,7 @@ def jalankan():
             print(f"Sheet SANGGAHAN: {info['durasi>=60']} mesin")
             if info["master"]:
                 print(f"Master Problem ({master_nama}): {info['buang_master']} mesin tidak diambil "
-                      f"(problem DCT 'Tidak'), {info['cek']} mesin perlu dicek (lihat kolom Keterangan)")
+                      f"(problem DCT bukan 'Ya'), {info['cek']} mesin perlu dicek (lihat kolom Keterangan)")
             peringatan = []
             if info["baru"] and (not oase or not tiket):
                 kurang = " dan ".join(x for x, ada in (("OASE", oase), ("RepOverTicket", tiket)) if not ada)
