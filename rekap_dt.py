@@ -478,8 +478,8 @@ def _k_lama(file_bytes):
     wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True)
     hasil = {}
     if SHEET_DATA in wb.sheetnames:
-        for r in wb[SHEET_DATA].iter_rows(min_row=2, max_col=9, values_only=True):
-            r = list(r) + [None] * (9 - len(r))
+        for r in wb[SHEET_DATA].iter_rows(min_row=2, max_col=10, values_only=True):
+            r = list(r) + [None] * (10 - len(r))
             if r[0] is None or r[1] is None:
                 continue
             e = {}
@@ -494,6 +494,8 @@ def _k_lama(file_bytes):
                 e["inc"] = _baca_insiden(r[8])
             elif "k1" in e:   # file lama: satu insiden di K1/K2
                 e["inc"] = [(e["k1"], e["k1"] + e.get("dur", e["k2"] - e["k1"]))]
+            if _ada_isi(r[9]):
+                e["pilih"] = (_baca_insiden(r[9]) or [None])[0]
             e.pop("k1", None); e.pop("k2", None); e.pop("dur", None)
             if e:
                 hasil[(str(r[0]).strip(), int(r[1]))] = e
@@ -538,7 +540,7 @@ def siapkan(rekap_lama=None, dt_harian=(), oase=None, th_bl=None, tiket=None, po
         hari_oase = {t.day for _, t in oase if cocok(t)}
         for key, e in kmap.items():
             if key[1] in hari_oase:
-                e.pop("inc", None); e.pop("oase", None); e.pop("status", None)
+                e.pop("inc", None); e.pop("oase", None); e.pop("status", None); e.pop("pilih", None)
         for (w, tgl), (inc, cm) in oase.items():
             if cocok(tgl):
                 e = kmap.setdefault((w, tgl.day), {})
@@ -684,6 +686,23 @@ def _dalam_jam_opr(inc, jam):
             d += datetime.timedelta(days=1)
     return out
 
+def _menit_opr(ins, jam):
+    """Lama insiden (detik) yang jatuh di dalam jam operasional."""
+    a, b = ins
+    m = re.search(r"(\d\d):(\d\d)\s*-\s*(\d\d):(\d\d)", str(jam or ""))
+    if not m:
+        return (b - a).total_seconds()
+    h1, m1, h2, m2 = map(int, m.groups())
+    buka, tutup = datetime.timedelta(hours=h1, minutes=m1), datetime.timedelta(hours=h2, minutes=m2)
+    if tutup <= buka:
+        return (b - a).total_seconds()
+    tot, d = 0, datetime.datetime.combine(a.date(), datetime.time())
+    while d <= b:
+        x, y = max(a, d + buka), min(b, d + tutup)
+        tot += max(0, (y - x).total_seconds())
+        d += datetime.timedelta(days=1)
+    return tot
+
 def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None):
     ws = P.wb.add_worksheet("SANGGAHAN")
     f1 = [P.fmt(s) for s in SFORMAT["S1"]]
@@ -707,17 +726,23 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None):
             continue
         inc = _dalam_jam_opr(k.get("inc", []), v[14])
         prob = _problem(k)
-        if potongan is not None:   # file Potongan Downtime diupload -> hitung ulang STATUS
+        fl = lambda t: t.replace(second=0, microsecond=0)
+        terpanjang = lambda L: max(L, key=lambda i: _menit_opr(i, v[14]))
+        # satu baris per mesin per hari: pilih SATU insiden
+        pilih = None
+        if potongan is not None:   # file Potongan Downtime diupload -> pilih ulang & hitung STATUS
             pot_wsid = {(x[0], x[2], x[3]) for x in potongan} if pot_wsid is None else pot_wsid
-            fl = lambda t: t.replace(second=0, microsecond=0)
-            st_list = [wsid if (wsid, fl(a), fl(b)) in pot_wsid else "SANGGAH" for a, b in inc] or ["SANGGAH"]
-            k["status"] = ";".join(st_list)
+            belum = [i for i in inc if (wsid, fl(i[0]), fl(i[1])) not in pot_wsid]
+            if inc:   # utamakan insiden yang TIDAK ada di Potongan (sanggahan), lalu yang terlama di jam operasional
+                pilih = terpanjang(belum or inc)
+            k["status"] = "SANGGAH" if (pilih is None or belum) else wsid
+            k["pilih"] = pilih
             if (wsid, hari) not in kmap:
                 kmap[(wsid, hari)] = k
-        st_list = str(k["status"]).split(";") if k.get("status") else []
-        n_k += bool(inc); jml["dct"] += "dct" in k; jml["oase"] += "oase" in k
-        # satu baris per insiden yang bisa dipotong; tidak ada insiden -> satu baris K1/K2 #N/A
-        for j, ins in enumerate(inc or [None]):
+        elif inc:
+            pilih = k["pilih"] if k.get("pilih") in inc else terpanjang(inc)
+        n_k += pilih is not None; jml["dct"] += "dct" in k; jml["oase"] += "oase" in k
+        for ins in [pilih]:
             n = r + 1
             x = [None] * SNKOL
             x[0] = f'=CONCATENATE(B{n}," ",I{n})'
@@ -737,7 +762,7 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None):
                 x[9] = x[11] = NA
                 x[12] = f"=L{n}-J{n}"
             x[14] = prob
-            x[13] = st_list[j] if j < len(st_list) else None
+            x[13] = k.get("status")
             jml["status"] += x[13] is not None
             x[15] = _dct_tampil(k)
             x[16] = k.get("oase", "-")
@@ -749,18 +774,20 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None):
     # supaya tidak hilang saat file OASE / RepOverTicket diupload terpisah
     wd = P.wb.add_worksheet(SHEET_DATA)
     wd.hide()
-    for c, h in enumerate(["WSID", "HARI", "K1", "K2", "DCT", "OASE", "DURASI", "STATUS", "INSIDEN"]):
+    for c, h in enumerate(["WSID", "HARI", "K1", "K2", "DCT", "OASE", "DURASI", "STATUS", "INSIDEN", "DIPILIH"]):
         wd.write(0, c, h)
     fdt = P.wb.add_format({"num_format": "yyyy-mm-dd hh:mm"})
     i = 1
     for (w, h), e in sorted(kmap.items(), key=lambda x: (x[0][1], x[0][0])):
         wd.write(i, 0, w); wd.write(i, 1, h)
         if e.get("inc"):
-            a, b = e["inc"][0]
+            a, b = e["pilih"] if e.get("pilih") in e["inc"] else e["inc"][0]
             wd.write_datetime(i, 2, a.replace(second=0, microsecond=0), fdt)
             wd.write_datetime(i, 3, b.replace(second=0, microsecond=0), fdt)
             wd.write_number(i, 6, (b - a).total_seconds() / 86400)
             wd.write_string(i, 8, _tulis_insiden(e["inc"]))
+            if e.get("pilih") in e["inc"]:
+                wd.write_string(i, 9, _tulis_insiden([e["pilih"]]))
         if "dct" in e: wd.write_string(i, 4, str(e["dct"]))
         if "oase" in e: wd.write_string(i, 5, str(e["oase"]))
         if "status" in e: wd.write_string(i, 7, str(e["status"]))
