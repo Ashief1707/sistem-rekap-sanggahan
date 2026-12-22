@@ -323,6 +323,81 @@ _POLA_FOLLOWUP = re.compile(
     r"(jam operasional\s*)?(mon|tue|wed|thu|fri|sat|sun)-(mon|tue|wed|thu|fri|sat|sun)\s*\(\d\d:\d\d\s*-\s*\d\d:\d\d\)\s*$)",
     re.I | re.S)
 
+
+# ---------- Master Problem DCT (problem mana yang bisa disanggah) ----------
+SUBFOLDER_MASTER = "Master Problem"
+
+def _norm(t):
+    return " ".join(str(t).split()).upper()
+
+def baca_master(file_bytes):
+    """Baca file Master Problem DCT. Hasil dict:
+    problem: {PROBLEM: "Ya"/"Tidak"/None}, ketikan: {KETIKAN: PROBLEM}, kode: {CODE: set(Ya/Tidak/None)}"""
+    wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True, data_only=True)
+    m = {"problem": {}, "ketikan": {}, "kode": {}}
+    nama = {x.strip().lower(): x for x in wb.sheetnames}
+    if "master problem" not in nama:
+        raise ValueError("sheet 'Master Problem' tidak ada")
+    rows = wb[nama["master problem"]].iter_rows(values_only=True)
+    h = [_norm(x) if x is not None else "" for x in next(rows)]
+    ip, ic, iy = h.index("PROBLEM"), h.index("CODE"), next(i for i, x in enumerate(h) if "SANGGAH" in x)
+    for r in rows:
+        if len(r) <= max(ip, ic, iy) or not _ada_isi(r[ip]):
+            continue
+        y = str(r[iy]).strip().capitalize() if _ada_isi(r[iy]) else None
+        y = y if y in ("Ya", "Tidak") else None
+        m["problem"][_norm(r[ip])] = y
+        if _ada_isi(r[ic]):
+            m["kode"].setdefault(_norm(r[ic]), set()).add(y)
+    if "ketikan dct" in nama:
+        rows = wb[nama["ketikan dct"]].iter_rows(values_only=True)
+        h = [_norm(x) if x is not None else "" for x in next(rows)]
+        ik = next(i for i, x in enumerate(h) if x.startswith("KETIKAN"))
+        im = next(i for i, x in enumerate(h) if "PROBLEM" in x)
+        for r in rows:
+            if len(r) > max(ik, im) and _ada_isi(r[ik]) and _ada_isi(r[im]):
+                m["ketikan"][_norm(r[ik])] = _norm(r[im])
+    wb.close()
+    return m
+
+def _cek_satu(t, master):
+    """Satu ketikan problem DCT -> (problem master, "Ya"/"Tidak"/None). None = belum ada di master."""
+    t = _norm(t)
+    kode = None
+    mk = re.match(r"^([A-Z]{3})\s*-\s*(.+)$", t)          # contoh "COM - PADAM LISTRIK"
+    if mk and mk.group(1) in master["kode"]:
+        kode, t = mk.group(1), mk.group(2).strip()
+    prob = t if t in master["problem"] else master["ketikan"].get(t)
+    if prob is not None and prob in master["problem"]:
+        return prob, master["problem"][prob]
+    if kode:   # problem tidak dikenal tapi kode ada: pakai kode kalau artinya cuma satu (Ya saja / Tidak saja)
+        v = master["kode"][kode]
+        if len(v) == 1:
+            return kode, next(iter(v))
+    return None, None
+
+def cek_dct_master(dct, master):
+    """Isi DCT (beberapa tiket digabung " / ") -> ("Ya"/"Tidak"/"BELUM ADA", [ketikan yang belum ada di master],
+    [problem master yang kolom Bisa disanggah-nya masih kosong]). Ya kalau salah satu problem Ya."""
+    bag = [x.strip() for x in str(dct).split(" / ") if x.strip()]
+    hasil, belum, kosong, i = [], [], [], 0
+    while i < len(bag):          # cocokkan potongan terpanjang dulu ("DISPENSER ERROR / LLH" juga ketikan)
+        for j in range(len(bag), i, -1):
+            prob, y = _cek_satu(" / ".join(bag[i:j]), master)
+            if prob is not None or j == i + 1:
+                break
+        if prob is None:
+            belum.append(bag[i])
+        elif y is None and prob not in kosong:
+            kosong.append(prob)
+        hasil.append(y)
+        i = j
+    if "Ya" in hasil:
+        return "Ya", belum, kosong
+    if belum or None in hasil:
+        return "BELUM ADA", belum, kosong
+    return "Tidak", belum, kosong
+
 # ---------- Potongan Downtime (STATUS) ----------
 def _header_potongan(row):
     h = {str(x).strip().upper() for x in row if x is not None}
@@ -703,7 +778,7 @@ def _menit_opr(ins, jam):
         d += datetime.timedelta(days=1)
     return tot
 
-def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None):
+def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None, master=None):
     ws = P.wb.add_worksheet("SANGGAHAN")
     f1 = [P.fmt(s) for s in SFORMAT["S1"]]
     f3 = [P.fmt(s) for s in SFORMAT["S3"]]
@@ -713,7 +788,8 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None):
     ws.set_row(0, 22)
     for c in range(SNKOL):
         P.tulis(ws, 0, c, SFORMAT["H"][c], f1[c])
-    r, n_k, jml = 1, 0, {"dct": 0, "oase": 0, "buang": 0, "status": 0}
+    r, n_k, jml = 1, 0, {"dct": 0, "oase": 0, "buang": 0, "status": 0,
+                         "buang_master": 0, "cek": 0, "belum_master": {}}
     pot_wsid = None
     for v in baris_rekap:
         if (v[30] or 0) < BATAS_MENIT:
@@ -725,6 +801,22 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None):
             jml["buang"] += 1
             continue
         inc = _dalam_jam_opr(k.get("inc", []), v[14])
+        cek = None
+        if master is not None and "dct" in k:   # Master Problem DCT: hanya problem "Ya" yang diambil
+            hasil, belum, kosong = cek_dct_master(k["dct"], master)
+            for b in belum:
+                jml["belum_master"][b] = jml["belum_master"].get(b, 0) + 1
+            if hasil == "Tidak":
+                if not inc:
+                    jml["buang_master"] += 1
+                    continue
+                cek = "CEK: problem DCT 'Tidak' di master, tapi ada insiden COM yang lolos kriteria BCA"
+            elif hasil == "BELUM ADA":
+                cek = "; ".join(x for x in (
+                    "CEK: belum ada di master: " + ", ".join(belum) if belum else "",
+                    "CEK: 'Bisa disanggah' masih kosong di master: " + ", ".join(kosong) if kosong else "") if x)
+            if cek:
+                jml["cek"] += 1
         prob = _problem(k)
         fl = lambda t: t.replace(second=0, microsecond=0)
         terpanjang = lambda L: max(L, key=lambda i: _menit_opr(i, v[14]))
@@ -766,6 +858,7 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None):
             jml["status"] += x[13] is not None
             x[15] = _dct_tampil(k)
             x[16] = k.get("oase", "-")
+            x[18] = cek            # Keterangan
             for c in range(SNKOL):
                 P.tulis(ws, r, c, x[c], f3[c])
             r += 1
@@ -802,7 +895,7 @@ def proses(p):
     semua.sort(key=lambda v: (_hari(v), 0 if v[0] == "ATM" else 1))
     P = _Penulis()
     _tulis_rekap_xw(P, semua)
-    n_sang, n_k, jml = _tulis_sanggahan_xw(P, semua, p["kmap"], p.get("potongan"))
+    n_sang, n_k, jml = _tulis_sanggahan_xw(P, semua, p["kmap"], p.get("potongan"), p.get("master"))
     data_xlsx = P.simpan()
     hari = sorted({_hari(v) for v in semua})
     if bulan:
@@ -812,6 +905,7 @@ def proses(p):
     else:
         nama = "REKAP DT Harian.xlsx"
     info = {"hari": hari, "baru": sorted(baru), "mesin": len(semua), "durasi>=60": n_sang, "k_ketemu": n_k, "dct": jml["dct"], "oase": jml["oase"], "buang": jml["buang"], "status": jml["status"], "potongan": p.get("potongan") is not None,
+            "buang_master": jml["buang_master"], "cek": jml["cek"], "belum_master": jml["belum_master"], "master": p.get("master") is not None,
             "diganti": p["dobel_rekap"]}
     return nama, data_xlsx, info
 
@@ -1193,6 +1287,18 @@ def jalankan():
         return
 
     tugas, pesan = [], []
+    master, master_nama = None, None   # Master Problem DCT di Drive (kalau ada)
+    folder_m = os.path.join(FOLDER_DRIVE, SUBFOLDER_MASTER)
+    calon = sorted(f for f in os.listdir(folder_m) if f.lower().endswith(".xlsx") and not f.startswith("~$")) \
+        if os.path.isdir(folder_m) else []
+    if calon:
+        master_nama = calon[0]
+        try:
+            master = baca_master(open(os.path.join(folder_m, master_nama), "rb").read())
+        except Exception as e:
+            display(HTML('<div style="background:#f8d7da;border:1px solid #dc3545;border-radius:6px;padding:10px 14px;'
+                         f'margin:8px 0;color:#842029;font-size:14px">&#10060; Master Problem <b>{_esc(master_nama)}</b> '
+                         f'tidak bisa dibaca ({_esc(e)}). Rekap dibuat tanpa Master Problem.</div>'))
     for (th, bl), dts in sorted(per_bulan.items()):
         path = _path_bulan(th, bl) or os.path.join(FOLDER_DRIVE, nama_file_bulan(datetime.date(th, bl, 1)))
         lama = open(path, "rb").read() if os.path.exists(path) else None
@@ -1202,6 +1308,7 @@ def jalankan():
             p = siapkan(lama, dts, oase, (th, bl), tiket, potongan)
         except Exception as e:
             print(f"GAGAL membaca: {e}"); return
+        p["master"] = master
         tugas.append((path, p))
         nb = f"{BULAN_ID[bl]} {th}"
         if p["dobel_rekap"]:
@@ -1229,6 +1336,9 @@ def jalankan():
                 os.remove(path)   # file lama sudah digantikan file bernama baru (isinya ikut)
             print(f"Tersimpan: My Drive/Rekap Sanggahan/{os.path.basename(baru)}")
             print(f"Sheet SANGGAHAN: {info['durasi>=60']} mesin")
+            if info["master"]:
+                print(f"Master Problem ({master_nama}): {info['buang_master']} mesin tidak diambil "
+                      f"(problem DCT 'Tidak'), {info['cek']} mesin perlu dicek (lihat kolom Keterangan)")
             peringatan = []
             if info["baru"] and (not oase or not tiket):
                 kurang = " dan ".join(x for x, ada in (("OASE", oase), ("RepOverTicket", tiket)) if not ada)
@@ -1236,6 +1346,12 @@ def jalankan():
                                   f"{', '.join(map(str, info['baru']))}. Kolom K1/K2"
                                   f"{', Kategori DCT' if not tiket else ''}{', Kategori OASE' if not oase else ''} "
                                   f"masih kosong. Upload file itu kapan saja, rekap akan dilengkapi.")
+            if info["belum_master"]:
+                daftar = sorted(info["belum_master"].items(), key=lambda x: -x[1])
+                peringatan.append(f"<b>{len(daftar)} problem DCT belum ada di Master Problem</b> "
+                                  "(mesinnya tetap masuk dengan Keterangan CEK). Tambahkan ke sheet Ketikan DCT:<br>"
+                                  + "<br>".join(f"&bull; {_esc(t)} ({n} mesin)" for t, n in daftar[:40])
+                                  + ("<br>&bull; ..." if len(daftar) > 40 else ""))
             if peringatan:
                 display(HTML('<div style="background:#fff3cd;border:1px solid #e0a800;border-radius:6px;padding:10px 14px;'
                              'margin:8px 0;color:#664d03;font-size:14px">&#9888; '
