@@ -1012,8 +1012,18 @@ LABEL_JENIS = {"dt": "harian", "oase": "harian", "tiket": "harian",
 SUBFOLDER_SELESAI = "SUDAH DIPROSES"
 EKSTENSI_INPUT = (".xlsx", ".xls", ".csv", ".xlsm")
 
-def nama_file_bulan(tgl):
-    return f"REKAP DT {BULAN_ID[tgl.month]} {tgl.year}.xlsx"
+def nama_file_bulan(tgl, sd=None):
+    """Nama file rekap per bulan. sd = tanggal terakhir di rekap, contoh "REKAP DT November 2026 - sd 13.xlsx"."""
+    dasar = f"REKAP DT {BULAN_ID[tgl.month]} {tgl.year}"
+    return f"{dasar} - sd {sd}.xlsx" if sd else f"{dasar}.xlsx"
+
+def _path_bulan(th, bl):
+    """File rekap bulan itu yang sudah ada di Drive (nama lama tanpa tanggal atau "- sd NN"), atau None."""
+    import os, glob
+    dasar = os.path.join(FOLDER_DRIVE, nama_file_bulan(datetime.date(th, bl, 1))[:-5])
+    calon = [x for x in glob.glob(glob.escape(dasar) + "*.xlsx")
+             if "cadangan" not in x and (x == dasar + ".xlsx" or os.path.basename(x)[len(os.path.basename(dasar)):].startswith(" - sd "))]
+    return max(calon, key=os.path.getmtime) if calon else None
 
 def _tombol_file(path, label=None):
     """Tombol Download untuk file yang sudah tersimpan (diunduh hanya saat diklik)."""
@@ -1076,7 +1086,8 @@ def jalankan():
         print(f"Kalau file besar: taruh file di Google Drive folder Rekap Sanggahan/{SUBFOLDER_INPUT},")
         print("lalu jalankan kode lagi tanpa upload.")
         print("Hanya mau download rekap? Klik Cancel upload.\n")
-        up = files.upload()
+        with contextlib.redirect_stdout(io.StringIO()):
+            up = files.upload()
 
     dipakai, dilewati = [], []   # dilewati: (nama file, alasan)
     def lewati(nama, alasan):
@@ -1093,24 +1104,22 @@ def jalankan():
                 shutil.move(os.path.join(folder_in, f), os.path.join(folder_ok, f"{cap} {f}"))
             except Exception as e:
                 print(f"  (gagal memindahkan {f}: {e})")
-        print(f"\nFile yang dipakai sudah dipindah ke INPUT/{SUBFOLDER_SELESAI}.")
         sisa = [f for f in file_input if f not in dipakai]
         if sisa:
             print(f"File yang dilewati tetap di folder INPUT: {', '.join(sisa)}")
 
+    print("Membaca file... (file OASE bisa 1-2 menit)")
     per_bulan = {}   # (tahun, bulan) -> list bytes
     oase, tiket, potongan = {}, {}, None
     asal_oase, asal_tiket, asal_pot = {}, {}, {}   # nama file -> set (tahun, bulan)
     for nama_file, isi in up.items():
         try:
             if isi[:2] != b"PK":
-                print(f"Mengubah {nama_file} ke .xlsx ...")
                 isi = ke_xlsx(isi)
             j = _jenis_file(isi)
         except Exception as e:
             lewati(nama_file, f"file tidak bisa dibuka sebagai Excel/CSV ({e})"); continue
         if j == "oase":
-            print(f"OASE             : {nama_file}  (membaca, bisa 1-2 menit...)")
             try:
                 o = baca_oase(isi)
             except Exception as e:
@@ -1119,12 +1128,8 @@ def jalankan():
                 lewati(nama_file, "terbaca sebagai OASE tapi tidak ada data yang bisa dipakai"); continue
             oase.update(o)
             asal_oase[nama_file] = {(t.year, t.month) for _, t in o}
-            hr = sorted({t for _, t in o})
-            if hr:
-                print(f"  {sum(v[0] is not None for v in o.values())} WSID-tanggal dengan COM-ATM DOWN, tanggal {hr[0]:%d-%m-%Y} s.d. {hr[-1]:%d-%m-%Y}")
             continue
         if j == "potongan":
-            print(f"Potongan Downtime: {nama_file}")
             try:
                 pt = baca_potongan(isi)
             except Exception as e:
@@ -1133,10 +1138,8 @@ def jalankan():
                 lewati(nama_file, "terbaca sebagai Potongan Downtime tapi tidak ada data yang bisa dipakai"); continue
             potongan = (potongan or set()) | pt
             asal_pot[nama_file] = {(x[2].year, x[2].month) for x in pt}
-            print(f"  {len(pt)} baris potongan")
             continue
         if j == "tiket":
-            print(f"RepOverTicket    : {nama_file}")
             try:
                 t = baca_tiket(isi)
             except Exception as e:
@@ -1145,9 +1148,6 @@ def jalankan():
                 lewati(nama_file, "terbaca sebagai RepOverTicket tapi tidak ada data yang bisa dipakai"); continue
             tiket.update(t)
             asal_tiket[nama_file] = {(d.year, d.month) for _, d in t}
-            hr = sorted({d for _, d in t})
-            if hr:
-                print(f"  {len(t)} WSID-tanggal, tanggal {hr[0]:%d-%m-%Y} s.d. {hr[-1]:%d-%m-%Y}")
             continue
         if j == "rekap":
             lewati(nama_file, "ini file REKAP (ada sheet REKAP DT), bukan DT Harian / OASE / RepOverTicket. "
@@ -1164,12 +1164,10 @@ def jalankan():
             lewati(nama_file, f"terbaca sebagai DT Harian tapi formatnya tidak cocok ({e})"); continue
         dipakai.append(nama_file)
         per_bulan.setdefault((tgl.year, tgl.month), []).append(isi)
-        print(f"DT Harian tgl {tgl:%d-%m-%Y} : {nama_file}")
     # bulan yang hanya ada di OASE: perbarui K1/K2 rekap yang sudah ada di Drive
     bulan_pot = {b for v in asal_pot.values() for b in v}
     for th, bl in sorted({(t.year, t.month) for _, t in list(oase) + list(tiket)} | bulan_pot):
-        if (th, bl) not in per_bulan and os.path.exists(
-                os.path.join(FOLDER_DRIVE, nama_file_bulan(datetime.date(th, bl, 1)))):
+        if (th, bl) not in per_bulan and _path_bulan(th, bl):
             per_bulan[(th, bl)] = []
     for asal in (asal_oase, asal_tiket, asal_pot):
         for f, bln in asal.items():
@@ -1194,12 +1192,10 @@ def jalankan():
                 _tombol_file(p)
         return
 
-    print("\nMembaca rekap di Drive...")
     tugas, pesan = [], []
     for (th, bl), dts in sorted(per_bulan.items()):
-        path = os.path.join(FOLDER_DRIVE, nama_file_bulan(datetime.date(th, bl, 1)))
+        path = _path_bulan(th, bl) or os.path.join(FOLDER_DRIVE, nama_file_bulan(datetime.date(th, bl, 1)))
         lama = open(path, "rb").read() if os.path.exists(path) else None
-        print(f"  {os.path.basename(path)} : " + ("ada, akan disambung" if lama else "belum ada, dibuat baru"))
         try:
             if not dts and not lama:
                 continue
@@ -1217,34 +1213,34 @@ def jalankan():
 
     def kerjakan():
         for path, p in tugas:
-            print(f"\nMemproses {os.path.basename(path)}... (rekap 1 bulan bisa beberapa menit)")
+            print("\nMemproses rekap... (1 bulan bisa beberapa menit)")
             try:
                 _, data, info = proses(p)
             except Exception as e:
                 print(f"GAGAL: {e}"); continue
-            if os.path.exists(path):   # cadangan versi sebelumnya
-                shutil.copyfile(path, path.replace(".xlsx", " (cadangan sebelumnya).xlsx"))
-            with open(path, "wb") as f:
+            # nama baru pakai tanggal terakhir di rekap
+            dasar = os.path.basename(path)[:-5].split(" - sd ")[0]
+            baru = os.path.join(FOLDER_DRIVE, f"{dasar} - sd {info['hari'][-1]}.xlsx")
+            if os.path.exists(path):   # cadangan versi sebelumnya (satu per bulan)
+                shutil.copyfile(path, os.path.join(FOLDER_DRIVE, f"{dasar} (cadangan sebelumnya).xlsx"))
+            with open(baru, "wb") as f:
                 f.write(data)
-            print(f"Tersimpan di Drive: My Drive/Rekap Sanggahan/{os.path.basename(path)}")
-            print(f"  Tanggal di rekap : {', '.join(map(str, info['hari']))}")
-            print(f"  Tanggal baru     : {', '.join(map(str, info['baru'])) or '-'}")
-            if info["diganti"]:
-                print(f"  Diganti data baru: {', '.join(map(str, info['diganti']))}")
-            print(f"  Total baris      : {info['mesin']}")
-            print(f"  Sheet SANGGAHAN  : {info['durasi>=60']} mesin (>= 60 menit, ada DCT atau Comment OASE; "
-                  f"{info['buang']} mesin tidak masuk karena DCT & OASE kosong), "
-                  f"K1/K2 ketemu di OASE: {info['k_ketemu']}, #N/A: {info['durasi>=60'] - info['k_ketemu']}")
-            print(f"  Kategori DCT terisi: {info['dct']}  |  Kategori OASE terisi: {info['oase']}")
-            if info["potongan"]:
-                print(f"  STATUS dihitung dari Potongan Downtime: {info['status']} mesin")
-            elif not info["status"]:
-                print("  STATUS masih kosong: upload file Potongan Downtime (biasanya akhir bulan) untuk mengisinya.")
+            if os.path.exists(path) and os.path.abspath(path) != os.path.abspath(baru):
+                os.remove(path)   # file lama sudah digantikan file bernama baru (isinya ikut)
+            print(f"Tersimpan: My Drive/Rekap Sanggahan/{os.path.basename(baru)}")
+            print(f"Sheet SANGGAHAN: {info['durasi>=60']} mesin")
+            peringatan = []
             if info["baru"] and (not oase or not tiket):
-                kurang = " & ".join(x for x, ada in (("OASE", oase), ("RepOverTicket", tiket)) if not ada)
-                print(f"  (File {kurang} tidak diupload: sheet SANGGAHAN untuk tanggal baru belum lengkap, "
-                      f"karena mesin hanya masuk kalau ada DCT atau Comment OASE. Upload kapan saja untuk melengkapinya.)")
-            _tombol_file(path)
+                kurang = " dan ".join(x for x, ada in (("OASE", oase), ("RepOverTicket", tiket)) if not ada)
+                peringatan.append(f"File <b>{kurang}</b> belum diupload untuk tanggal "
+                                  f"{', '.join(map(str, info['baru']))}. Kolom K1/K2"
+                                  f"{', Kategori DCT' if not tiket else ''}{', Kategori OASE' if not oase else ''} "
+                                  f"masih kosong. Upload file itu kapan saja, rekap akan dilengkapi.")
+            if peringatan:
+                display(HTML('<div style="background:#fff3cd;border:1px solid #e0a800;border-radius:6px;padding:10px 14px;'
+                             'margin:8px 0;color:#664d03;font-size:14px">&#9888; '
+                             + "<br>".join(peringatan) + "</div>"))
+            _tombol_file(baru)
 
     if not pesan:
         kerjakan(); pindahkan_input(); return
