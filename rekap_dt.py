@@ -243,10 +243,10 @@ EVENT_POWERUP = "Atm s sent a Power Up message"
 
 def _lolos_kriteria(st, et, spv, pu):
     """Kriteria BCA untuk insiden COM mati listrik yang BISA dipotong:
-    1. durasi > 15 menit
+    1. durasi > 15 menit (menit bulat: 15 menit lebih beberapa detik tetap ditolak)
     2. tidak ada SPV Mode dalam 30 menit sebelum insiden mulai
     3. ada Power Up paling jauh 1 menit dari jam selesai insiden"""
-    if (et - st).total_seconds() <= 15 * 60:
+    if int((et - st).total_seconds() // 60) <= 15:   # menit bulat (detik dibuang), seperti kolom Duration OASE
         return False
     i = bisect.bisect_left(spv, st - datetime.timedelta(minutes=30))
     if i < len(spv) and spv[i] <= st:
