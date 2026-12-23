@@ -29,6 +29,7 @@ SUB = {"P01 - Pick Modul": ("FRX","Dur","%"), "P02 - Presenter": ("FRX",1,"%"),
        "P05 - Komunikasi": ("FRX","Dur","%"), "P06 - DIU": ("FRX","Dur","%"),
        "P10 - Uang Penuh": ("Freq","Dur","Dt%"), "P08 - Replenishment": ("FRX","Dur","%"),
        "P09 - H/W": ("Freq","Dur","Dt%")}
+PAKAI_MASTER_DT = True   # True = mesin hanya masuk kalau ada event OASE yang "Terkena Downtime" di Master Problem OASE
 PAKAI_MASTER = False   # True = saring SANGGAHAN pakai Master Problem DCT di Drive + form Ya/Tidak (sementara dimatikan)
 ISI_K1K2 = False   # True = isi K1/K2, DURASI & STATUS dari insiden COM yang lolos kriteria BCA (sementara dimatikan)
 BATAS_MENIT = 60   # durasi minimal untuk sheet "DURASI >=60"
@@ -257,7 +258,8 @@ def _lolos_kriteria(st, et, spv, pu):
     return i < len(pu) and pu[i] <= et + datetime.timedelta(minutes=1)
 
 def baca_oase(file_bytes):
-    """Hasil: {(WSID, tanggal): (insiden, comment)}
+    """Hasil: {(WSID, tanggal): (insiden, comment, event)}
+    event = set nama event (Event Code Description) yang terjadi di tanggal itu (untuk Master Problem OASE).
     insiden = daftar (start, end) kejadian COM-ATM HAS BEEN MARKED DOWN yang lolos 3 kriteria BCA
     (lihat _lolos_kriteria), urut jam mulai. comment = untuk Kategori OASE."""
     wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True)
@@ -272,7 +274,7 @@ def baca_oase(file_bytes):
     iev, icm = kol.get("Event Code Description"), kol.get("Comment")
     ino = kol.get("Incident Number")
     com, spv, pu, sudah = [], {}, {}, set()
-    komen_com, komen_lain = {}, {}
+    komen_com, komen_lain, event = {}, {}, {}
     for r in ws.iter_rows(min_row=baris + 1, values_only=True):
         if r[iw] is None:
             continue
@@ -286,6 +288,10 @@ def baca_oase(file_bytes):
         cm = r[icm] if icm is not None else None
         if st is None:
             continue
+        d, akhir = st.date(), (et.date() if et and et >= st else st.date())
+        while d <= akhir:          # event dicatat di setiap tanggal yang dilewatinya
+            event.setdefault((w, d), set()).add(ev)
+            d += datetime.timedelta(days=1)
         if ev == EVENT_OASE:
             if et is None:
                 continue
@@ -305,13 +311,14 @@ def baca_oase(file_bytes):
     for d in (spv, pu):
         for v in d.values():
             v.sort()
-    out = {}
+    inc = {}
     for w, st, et in sorted(com, key=lambda x: x[1]):
         if _lolos_kriteria(st, et, spv.get(w, []), pu.get(w, [])):
-            out.setdefault((w, st.date()), ([], None))[0].append((st, et))
-    for key in set(komen_com) | set(komen_lain):
-        cm = komen_com[key][1] if key in komen_com else komen_lain[key]
-        out[key] = (out.get(key, ([], None))[0], cm)
+            inc.setdefault((w, st.date()), []).append((st, et))
+    out = {}
+    for key in set(inc) | set(komen_com) | set(komen_lain) | set(event):
+        cm = komen_com[key][1] if key in komen_com else komen_lain.get(key)
+        out[key] = (inc.get(key, []), cm, event.get(key, set()))
     return out
 
 def _ada_isi(v):
@@ -325,6 +332,37 @@ _POLA_FOLLOWUP = re.compile(
     r"(jam operasional\s*)?(mon|tue|wed|thu|fri|sat|sun)-(mon|tue|wed|thu|fri|sat|sun)\s*\(\d\d:\d\d\s*-\s*\d\d:\d\d\)\s*$)",
     re.I | re.S)
 
+
+# ---------- Master Problem OASE / DCT (problem mana yang Terkena Downtime) ----------
+TERKENA = "TERKENA DOWNTIME"
+
+def _kunci(t):
+    """Kunci pencocokan nama problem: huruf besar, tanda baca jadi spasi, PREVENTIF = PREVENTIVE."""
+    t = re.sub(r"[^A-Z0-9]+", " ", str(t).upper()).strip()
+    return t.replace("PREVENTIF", "PREVENTIVE")
+
+def baca_master_dt(file_bytes):
+    """File Master Problem OASE / DCT (kolom PROBLEM atau PROBLEM DCT + KETERANGAN).
+    Hasil: ("oase" / "dct", {kunci problem: KETERANGAN}). Bukan file master ini -> (None, None)."""
+    wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True, data_only=True)
+    try:
+        for ws in wb.worksheets:
+            rows = ws.iter_rows(values_only=True)
+            for i, r in enumerate(rows):
+                h = [str(x).strip().upper() if x is not None else "" for x in r]
+                if "KETERANGAN" in h and ("PROBLEM" in h or "PROBLEM DCT" in h):
+                    jenis = "dct" if "PROBLEM DCT" in h else "oase"
+                    ip, ik = h.index("PROBLEM DCT" if jenis == "dct" else "PROBLEM"), h.index("KETERANGAN")
+                    m = {}
+                    for r2 in rows:
+                        if len(r2) > max(ip, ik) and _ada_isi(r2[ip]):
+                            m[_kunci(r2[ip])] = str(r2[ik] or "").strip().upper()
+                    return jenis, m
+                if i > 10:
+                    break
+    finally:
+        wb.close()
+    return None, None
 
 # ---------- Master Problem DCT (problem mana yang bisa disanggah) ----------
 SUBFOLDER_MASTER = "Master Problem"
@@ -540,6 +578,10 @@ def _oase_hanya_followup(v):
     return True
 
 # ---------- RepOverTicket (Kategori DCT) ----------
+class _Tiket(dict):
+    """dict {(WSID, tanggal): problem} + atribut kategori {(WSID, tanggal): set kolom Kategori}"""
+    kategori = {}
+
 def baca_tiket(file_bytes):
     """Hasil: {(WSID, tanggal): "Problem1 / Problem2"} dari kolom Problem, hanya Bank = BCA.
     WSID dari kolom ID ("BCA-ZP3L" -> "ZP3L"), tanggal dari kolom Time Problem."""
@@ -564,8 +606,9 @@ def baca_tiket(file_bytes):
     ip = h.index("Problem")
     it = h.index("Time Problem") if "Time Problem" in h else 12
     ib = h.index("Bank") if "Bank" in h else None
+    ik = h.index("Kategori") if "Kategori" in h else None
     iid = h.index("ID") if "ID" in h else 2
-    data = {}
+    data, kat = {}, {}
     for r in rows[hdr + 1:]:
         if len(r) <= max(ip, it, iid):
             continue
@@ -584,7 +627,10 @@ def baca_tiket(file_bytes):
         if not _ada_isi(p):
             continue
         data.setdefault((wsid, t.date()), []).append((t, p))
-    out = {}
+        if ik is not None and len(r) > ik and _ada_isi(r[ik]):
+            kat.setdefault((wsid, t.date()), set()).add(str(r[ik]).strip())
+    out = _Tiket()
+    out.kategori = kat
     for k, lst in data.items():
         uniq = []
         for _, p in lst:          # urutan sesuai baris di file tiket
@@ -617,8 +663,8 @@ def _k_lama(file_bytes):
     wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True)
     hasil = {}
     if SHEET_DATA in wb.sheetnames:
-        for r in wb[SHEET_DATA].iter_rows(min_row=2, max_col=10, values_only=True):
-            r = list(r) + [None] * (10 - len(r))
+        for r in wb[SHEET_DATA].iter_rows(min_row=2, max_col=12, values_only=True):
+            r = list(r) + [None] * (12 - len(r))
             if r[0] is None or r[1] is None:
                 continue
             e = {}
@@ -633,6 +679,8 @@ def _k_lama(file_bytes):
                 e["inc"] = _baca_insiden(r[8])
             elif "k1" in e:   # file lama: satu insiden di K1/K2
                 e["inc"] = [(e["k1"], e["k1"] + e.get("dur", e["k2"] - e["k1"]))]
+            if _ada_isi(r[10]): e["ev"] = set(str(r[10]).split(" | "))
+            if _ada_isi(r[11]): e["kat"] = set(str(r[11]).split(" | "))
             if _ada_isi(r[9]):
                 e["pilih"] = (_baca_insiden(r[9]) or [None])[0]
             e.pop("k1", None); e.pop("k2", None); e.pop("dur", None)
@@ -680,9 +728,12 @@ def siapkan(rekap_lama=None, dt_harian=(), oase=None, th_bl=None, tiket=None, po
         for key, e in kmap.items():
             if key[1] in hari_oase:
                 e.pop("inc", None); e.pop("oase", None); e.pop("status", None); e.pop("pilih", None)
-        for (w, tgl), (inc, cm) in oase.items():
+                e.pop("ev", None)
+        for (w, tgl), (inc, cm, ev) in oase.items():
             if cocok(tgl):
                 e = kmap.setdefault((w, tgl.day), {})
+                if ev:
+                    e["ev"] = set(ev)
                 if inc:
                     e["inc"] = list(inc)   # jam asli (dengan detik); FLOOR ke menit saat ditulis ke K1/K2
                 if _ada_isi(cm):
@@ -691,10 +742,13 @@ def siapkan(rekap_lama=None, dt_harian=(), oase=None, th_bl=None, tiket=None, po
         hari_t = {t.day for _, t in tiket if cocok(t)}
         for key, e in kmap.items():
             if key[1] in hari_t:
-                e.pop("dct", None)
+                e.pop("dct", None); e.pop("kat", None)
         for (w, tgl), p in tiket.items():
             if cocok(tgl):
                 kmap.setdefault((w, tgl.day), {})["dct"] = p
+        for (w, tgl), kat in getattr(tiket, "kategori", {}).items():
+            if cocok(tgl) and kat:
+                kmap.setdefault((w, tgl.day), {})["kat"] = set(kat)
     if potongan is None and rekap_lama:   # tidak diupload: pakai Potongan Downtime yang tersimpan di rekap
         potongan = _potongan_lama(rekap_lama)
     if potongan is not None and th_bl:
@@ -844,7 +898,7 @@ def _menit_opr(ins, jam):
         d += datetime.timedelta(days=1)
     return tot
 
-def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None, master=None):
+def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None, master=None, master_dt=None):
     ws = P.wb.add_worksheet("SANGGAHAN")
     f1 = [P.fmt(s) for s in SFORMAT["S1"]]
     f3 = [P.fmt(s) for s in SFORMAT["S3"]]
@@ -855,7 +909,9 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None, master=None):
     for c in range(SNKOL):
         P.tulis(ws, 0, c, SFORMAT["H"][c], f1[c])
     r, n_k, jml = 1, 0, {"dct": 0, "oase": 0, "buang": 0, "status": 0,
-                         "buang_master": 0, "cek": 0, "belum_master": {}, "kosong_master": {}}
+                         "buang_master": 0, "cek": 0, "belum_master": {}, "kosong_master": {},
+                         "buang_dt": 0, "buang_dt_wsid": [], "tak_dikenal": {}}
+    hari_ev = {h for (_, h), e in kmap.items() if e.get("ev")}   # tanggal yang data event OASE-nya ada
     pot_wsid = None
     for v in baris_rekap:
         if (v[30] or 0) < BATAS_MENIT:
@@ -866,6 +922,17 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None, master=None):
             # filter: Problem DCT tidak ada DAN Comment OASE "-"/tidak ada/hanya follow up -> tidak masuk SANGGAHAN
             jml["buang"] += 1
             continue
+        if master_dt and hari in hari_ev:   # Master Problem OASE: harus ada event OASE yang "Terkena Downtime"
+            kena = False                    # (DCT tidak dipakai sebagai syarat)
+            for ev in k.get("ev", ()):
+                kt = master_dt.get(_kunci(ev))
+                if kt is None:
+                    jml["tak_dikenal"].setdefault(ev, set()).add(wsid)
+                kena = kena or kt == TERKENA
+            if not kena:
+                jml["buang_dt"] += 1
+                jml["buang_dt_wsid"].append(wsid)
+                continue
         inc = _dalam_jam_opr(k.get("inc", []), v[14]) if ISI_K1K2 else []
         cek = None
         if master is not None and "dct" in k:   # Master Problem DCT: hanya problem "Ya" yang diambil
@@ -942,7 +1009,7 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None, master=None):
     # supaya tidak hilang saat file OASE / RepOverTicket diupload terpisah
     wd = P.wb.add_worksheet(SHEET_DATA)
     wd.hide()
-    for c, h in enumerate(["WSID", "HARI", "K1", "K2", "DCT", "OASE", "DURASI", "STATUS", "INSIDEN", "DIPILIH"]):
+    for c, h in enumerate(["WSID", "HARI", "K1", "K2", "DCT", "OASE", "DURASI", "STATUS", "INSIDEN", "DIPILIH", "EVENT OASE", "KATEGORI DCT"]):
         wd.write(0, c, h)
     fdt = P.wb.add_format({"num_format": "yyyy-mm-dd hh:mm"})
     i = 1
@@ -959,6 +1026,8 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None, master=None):
         if "dct" in e: wd.write_string(i, 4, str(e["dct"]))
         if "oase" in e: wd.write_string(i, 5, str(e["oase"]))
         if "status" in e: wd.write_string(i, 7, str(e["status"]))
+        if e.get("ev"): wd.write_string(i, 10, " | ".join(sorted(e["ev"])))
+        if e.get("kat"): wd.write_string(i, 11, " | ".join(sorted(e["kat"])))
         i += 1
     if potongan:   # simpan Potongan Downtime supaya STATUS tetap bisa dihitung tanpa upload ulang
         wp = P.wb.add_worksheet(SHEET_POT)
@@ -990,7 +1059,7 @@ def proses(p):
     semua.sort(key=lambda v: (_hari(v), 0 if v[0] == "ATM" else 1))
     P = _Penulis()
     _tulis_rekap_xw(P, semua)
-    n_sang, n_k, jml = _tulis_sanggahan_xw(P, semua, p["kmap"], p.get("potongan"), p.get("master"))
+    n_sang, n_k, jml = _tulis_sanggahan_xw(P, semua, p["kmap"], p.get("potongan"), p.get("master"), p.get("master_dt"))
     data_xlsx = P.simpan()
     hari = sorted({_hari(v) for v in semua})
     if bulan:
@@ -1000,7 +1069,9 @@ def proses(p):
     else:
         nama = "REKAP DT Harian.xlsx"
     info = {"hari": hari, "baru": sorted(baru), "mesin": len(semua), "durasi>=60": n_sang, "k_ketemu": n_k, "dct": jml["dct"], "oase": jml["oase"], "buang": jml["buang"], "status": jml["status"], "potongan": p.get("potongan") is not None,
-            "buang_master": jml["buang_master"], "cek": jml["cek"], "belum_master": jml["belum_master"], "kosong_master": jml["kosong_master"], "master": p.get("master") is not None,
+            "buang_master": jml["buang_master"], "cek": jml["cek"], "belum_master": jml["belum_master"], "kosong_master": jml["kosong_master"],
+            "buang_dt": jml["buang_dt"], "buang_dt_wsid": jml["buang_dt_wsid"], "tak_dikenal": jml["tak_dikenal"],
+            "master_dt": bool(p.get("master_dt")), "hari_tanpa_ev": sorted(set(baru) - {h for (_, h), e in p["kmap"].items() if e.get("ev")}), "master": p.get("master") is not None,
             "diganti": p["dobel_rekap"]}
     return nama, data_xlsx, info
 
@@ -1396,6 +1467,16 @@ def jalankan():
             display(HTML('<div style="background:#f8d7da;border:1px solid #dc3545;border-radius:6px;padding:10px 14px;'
                          f'margin:8px 0;color:#842029;font-size:14px">&#10060; Master Problem <b>{_esc(master_nama)}</b> '
                          f'tidak bisa dibaca ({_esc(e)}). Rekap dibuat tanpa Master Problem.</div>'))
+    master_dt, master_dt_nama = None, None   # Master Problem OASE (event mana yang Terkena Downtime)
+    if PAKAI_MASTER_DT:
+        for f in calon:
+            try:
+                jenis, isi_m = baca_master_dt(open(os.path.join(folder_m, f), "rb").read())
+            except Exception:
+                continue
+            if jenis == "oase":
+                master_dt, master_dt_nama = isi_m, f
+                break
     for (th, bl), dts in sorted(per_bulan.items()):
         path = _path_bulan(th, bl) or os.path.join(FOLDER_DRIVE, nama_file_bulan(datetime.date(th, bl, 1)))
         lama = open(path, "rb").read() if os.path.exists(path) else None
@@ -1406,6 +1487,7 @@ def jalankan():
         except Exception as e:
             print(f"GAGAL membaca: {e}"); return
         p["master"] = master
+        p["master_dt"] = master_dt
         tugas.append((path, p))
         nb = f"{BULAN_ID[bl]} {th}"
         if p["dobel_rekap"]:
@@ -1435,6 +1517,24 @@ def jalankan():
             print(f"Master Problem ({master_nama}): {info['buang_master']} mesin tidak diambil "
                   f"(problem DCT bukan 'Ya'), {info['cek']} mesin perlu dicek (lihat kolom Keterangan)")
         peringatan = []
+        if PAKAI_MASTER_DT:
+            if not info["master_dt"]:
+                peringatan.append(f"File <b>Master Problem OASE</b> tidak ditemukan di Drive folder "
+                                  f"<b>Rekap Sanggahan/{SUBFOLDER_MASTER}</b>, jadi cek 'Terkena Downtime' dilewati.")
+            else:
+                print(f"Master Problem OASE ({master_dt_nama}): {info['buang_dt']} mesin tidak masuk "
+                      f"karena tidak ada event OASE yang Terkena Downtime"
+                      + (f" ({', '.join(info['buang_dt_wsid'][:30])})" if info["buang_dt_wsid"] else ""))
+                if info["hari_tanpa_ev"]:
+                    peringatan.append("Data event OASE belum ada untuk tanggal "
+                                      f"<b>{', '.join(map(str, info['hari_tanpa_ev']))}</b>, jadi cek 'Terkena Downtime' "
+                                      "untuk tanggal itu dilewati. Upload OASE untuk melengkapinya.")
+                if info["tak_dikenal"]:
+                    daftar = sorted(info["tak_dikenal"].items(), key=lambda x: -len(x[1]))
+                    peringatan.append(f"<b>{len(daftar)} event OASE belum ada di Master Problem OASE</b> "
+                                      "(dianggap tidak terkena downtime). Tambahkan ke file master:<br>"
+                                      + "<br>".join(f"&bull; {_esc(t)} ({len(w_)} mesin)" for t, w_ in daftar[:30])
+                                      + ("<br>&bull; ..." if len(daftar) > 30 else ""))
         if info["baru"] and (not oase or not tiket):
             kurang = " dan ".join(x for x, ada in (("OASE", oase), ("RepOverTicket", tiket)) if not ada)
             peringatan.append(f"File <b>{kurang}</b> belum diupload untuk tanggal "
