@@ -31,7 +31,9 @@ SUB = {"P01 - Pick Modul": ("FRX","Dur","%"), "P02 - Presenter": ("FRX",1,"%"),
        "P09 - H/W": ("Freq","Dur","Dt%")}
 PAKAI_MASTER_DT = True   # True = mesin hanya masuk kalau ada event OASE yang "Terkena Downtime" di Master Problem OASE
 PAKAI_MASTER = False   # True = saring SANGGAHAN pakai Master Problem DCT di Drive + form Ya/Tidak (sementara dimatikan)
-ISI_K1K2 = False   # True = isi K1/K2, DURASI & STATUS dari insiden COM yang lolos kriteria BCA (sementara dimatikan)
+ISI_K1K2 = True   # True = isi K1/K2, DURASI & STATUS (dari Potongan) untuk mesin dengan Problem P05 - Komunikasi
+K1K2_KRITERIA_BCA = False   # True = insiden COM juga harus lolos 3 kriteria BCA (SPV Mode & Power Up). False = cukup >= 16 menit
+UTAMAKAN_POTONGAN = False   # True = kalau ada insiden yang dipotong BCA (ada di Potongan), insiden itu yang diambil dulu
 BATAS_MENIT = 60   # durasi minimal untuk sheet "DURASI >=60"
 
 INFO = ["WSID","VDR","LOK","LOKASI","KWW","DESCKCU","DESCKCP","M","HARI","JAM","OPR"]
@@ -313,7 +315,8 @@ def baca_oase(file_bytes):
             v.sort()
     inc = {}
     for w, st, et in sorted(com, key=lambda x: x[1]):
-        if _lolos_kriteria(st, et, spv.get(w, []), pu.get(w, [])):
+        if (_lolos_kriteria(st, et, spv.get(w, []), pu.get(w, [])) if K1K2_KRITERIA_BCA
+                else int((et - st).total_seconds() // 60) > 15):
             inc.setdefault((w, st.date()), []).append((st, et))
     out = {}
     for key in set(inc) | set(komen_com) | set(komen_lain) | set(event):
@@ -910,7 +913,7 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None, master=None, master
         P.tulis(ws, 0, c, SFORMAT["H"][c], f1[c])
     r, n_k, jml = 1, 0, {"dct": 0, "oase": 0, "buang": 0, "status": 0,
                          "buang_master": 0, "cek": 0, "belum_master": {}, "kosong_master": {},
-                         "buang_dt": 0, "buang_dt_wsid": [], "tak_dikenal": {}}
+                         "buang_dt": 0, "buang_dt_wsid": [], "tak_dikenal": {}, "multi": []}
     hari_ev = {h for (_, h), e in kmap.items() if e.get("ev")}   # tanggal yang data event OASE-nya ada
     pot_wsid = None
     for v in baris_rekap:
@@ -933,7 +936,9 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None, master=None, master
                 jml["buang_dt"] += 1
                 jml["buang_dt_wsid"].append(wsid)
                 continue
-        inc = _dalam_jam_opr(k.get("inc", []), v[14]) if ISI_K1K2 else []
+        prob = _problem(k)
+        # K1/K2 hanya untuk Problem P05 - Komunikasi: insiden COM >= 16 menit yang mulai di tanggal itu
+        inc = sorted(k.get("inc", [])) if ISI_K1K2 and prob == "P05 - Komunikasi" else []
         cek = None
         if master is not None and "dct" in k:   # Master Problem DCT: hanya problem "Ya" yang diambil
             hasil, belum, kosong = cek_dct_master(k["dct"], master)
@@ -959,22 +964,27 @@ def _tulis_sanggahan_xw(P, baris_rekap, kmap, potongan=None, master=None, master
                     "CEK: 'Bisa disanggah' masih kosong di master: " + ", ".join(kosong) if kosong else "") if x)
             if cek:
                 jml["cek"] += 1
-        prob = _problem(k)
         fl = lambda t: t.replace(second=0, microsecond=0)
-        terpanjang = lambda L: max(L, key=lambda i: _menit_opr(i, v[14]))
+        if potongan is not None and pot_wsid is None:
+            pot_wsid = {(x[0], x[2], x[3]) for x in potongan}
+        dipotong = lambda i: pot_wsid is not None and (wsid, fl(i[0]), fl(i[1])) in pot_wsid
         # satu baris per mesin per hari: pilih SATU insiden
         pilih = None
-        if potongan is not None and ISI_K1K2:   # file Potongan Downtime diupload -> pilih ulang & hitung STATUS
-            pot_wsid = {(x[0], x[2], x[3]) for x in potongan} if pot_wsid is None else pot_wsid
-            belum = [i for i in inc if (wsid, fl(i[0]), fl(i[1])) not in pot_wsid]
-            if inc:   # utamakan insiden yang TIDAK ada di Potongan (sanggahan), lalu yang terlama di jam operasional
-                pilih = terpanjang(belum or inc)
-            k["status"] = "SANGGAH" if (pilih is None or belum) else wsid
-            k["pilih"] = pilih
+        if inc:
+            calon = [i for i in inc if dipotong(i)] if UTAMAKAN_POTONGAN else []
+            calon = calon or inc
+            if len(calon) == 1:
+                pilih = calon[0]
+            else:   # lebih dari satu: yang durasinya <= Total Durasi (REKAP DT kolom AE) dan paling mendekati
+                bawah = [i for i in calon if (i[1] - i[0]).total_seconds() / 60 <= (v[30] or 0)]
+                pilih = max(bawah, key=lambda i: i[1] - i[0]) if bawah else calon[0]
+            if len(inc) > 1:
+                jml["multi"].append((wsid, hari, v[30], inc, pilih))
+        k["pilih"] = pilih
+        if potongan is not None and ISI_K1K2:   # STATUS dari Potongan Downtime
+            k["status"] = wsid if (pilih is not None and dipotong(pilih)) else "SANGGAH"
             if (wsid, hari) not in kmap:
                 kmap[(wsid, hari)] = k
-        elif inc:
-            pilih = k["pilih"] if k.get("pilih") in inc else terpanjang(inc)
         n_k += pilih is not None; jml["dct"] += "dct" in k; jml["oase"] += "oase" in k
         for ins in [pilih]:
             n = r + 1
@@ -1070,7 +1080,7 @@ def proses(p):
         nama = "REKAP DT Harian.xlsx"
     info = {"hari": hari, "baru": sorted(baru), "mesin": len(semua), "durasi>=60": n_sang, "k_ketemu": n_k, "dct": jml["dct"], "oase": jml["oase"], "buang": jml["buang"], "status": jml["status"], "potongan": p.get("potongan") is not None,
             "buang_master": jml["buang_master"], "cek": jml["cek"], "belum_master": jml["belum_master"], "kosong_master": jml["kosong_master"],
-            "buang_dt": jml["buang_dt"], "buang_dt_wsid": jml["buang_dt_wsid"], "tak_dikenal": jml["tak_dikenal"],
+            "buang_dt": jml["buang_dt"], "multi": jml["multi"], "buang_dt_wsid": jml["buang_dt_wsid"], "tak_dikenal": jml["tak_dikenal"],
             "master_dt": bool(p.get("master_dt")), "hari_tanpa_ev": sorted(set(baru) - {h for (_, h), e in p["kmap"].items() if e.get("ev")}), "master": p.get("master") is not None,
             "diganti": p["dobel_rekap"]}
     return nama, data_xlsx, info
